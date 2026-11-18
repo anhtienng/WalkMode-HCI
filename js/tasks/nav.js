@@ -1,7 +1,7 @@
 // Task 3 — Settings navigation: "Notifications › Email alerts → ON".
 // Root list of categories → category page with toggle switches → back button.
 
-import { h, clear, now } from '../util.js';
+import { h, clear, now, watchScroll } from '../util.js';
 import { shuffle } from '../rng.js';
 import { SETTINGS, slug } from './data.js';
 
@@ -17,7 +17,7 @@ export function createNavTask() {
   let lastGoalKey = null;
   let stats = null;
   let lastScrollT = -Infinity;
-  const onScroll = () => { lastScrollT = now(); };
+  let scroll = null;
 
   const key = (cat, item) => `${cat}/${slug(item)}`;
 
@@ -49,7 +49,7 @@ export function createNavTask() {
             }))))
       );
     }
-    wrap.scrollTop = 0;
+    scroll.setScrollTop(0);
   }
 
   return {
@@ -61,7 +61,7 @@ export function createNavTask() {
       area = el;
       clear(area);
       wrap = h('div', { class: 'settings' });
-      wrap.addEventListener('scroll', onScroll, { passive: true });
+      scroll = watchScroll(wrap, () => { lastScrollT = now(); });
       area.append(wrap);
     },
 
@@ -128,8 +128,10 @@ export function createNavTask() {
 
     ignoreTap: (tap) => tap.tDown - lastScrollT < 120,
 
+    afterModeChange() { scroll.mute(); }, // a smaller layout can clamp scrollTop
+
     extra: () => ({ ...stats }),
 
-    unmount() { clear(area); },
+    unmount() { scroll.stop(); clear(area); },
   };
 }

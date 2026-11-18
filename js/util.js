@@ -87,5 +87,29 @@ export class Emitter {
   }
 }
 
+/**
+ * Calls onUserScroll(el) for scrolling done by the user, but not for scroll events the app causes
+ * itself: setting scrollTop (a new trial or page resetting to the top, the list keeping its anchor on
+ * a layout change), or changing the content so the browser clamps scrollTop (a shorter page, a smaller
+ * layout). Tasks ignore taps that land just after a scroll; an app change must not open that window.
+ */
+export function watchScroll(el, onUserScroll) {
+  let muted = 0;
+  const handler = () => { if (!muted) onUserScroll(el); };
+  el.addEventListener('scroll', handler, { passive: true });
+  /** Scroll events of the next two frames come from an app change. */
+  const mute = () => {
+    muted++;
+    // Events from a change fire at the next rendering update, before its animation-frame callbacks;
+    // a clamp found during that frame's layout fires one frame later.
+    requestAnimationFrame(() => requestAnimationFrame(() => { muted--; }));
+  };
+  return {
+    mute,
+    setScrollTop(v) { mute(); el.scrollTop = v; },
+    stop() { el.removeEventListener('scroll', handler); },
+  };
+}
+
 export const isCoarsePointer = () => matchMedia('(pointer: coarse)').matches;
 export const query = new URLSearchParams(location.search);

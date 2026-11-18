@@ -1,6 +1,6 @@
 // Task 2 — Contact list: "Call Priya Shah". 40 alphabetized contacts; the target usually requires scrolling.
 
-import { h, clear, now } from '../util.js';
+import { h, clear, now, watchScroll } from '../util.js';
 import { sample } from '../rng.js';
 import { NAMES, AVATAR_COLORS, slug } from './data.js';
 
@@ -10,8 +10,9 @@ export function createListTask() {
   let area, listEl, target, lastTarget = null;
   let lastScrollT = -Infinity, lastScrollTop = 0, scrollPx = 0;
   let anchor = null;
+  let scroll = null;
 
-  const onScroll = () => {
+  const onUserScroll = () => {
     const st = area.scrollTop;
     scrollPx += Math.abs(st - lastScrollTop);
     lastScrollTop = st;
@@ -31,7 +32,7 @@ export function createListTask() {
       area.style.overflowAnchor = 'none'; // we restore the scroll anchor ourselves on mode changes
       listEl = h('div', { class: 'contact-list' });
       area.append(listEl);
-      area.addEventListener('scroll', onScroll, { passive: true });
+      scroll = watchScroll(area, onUserScroll);
     },
 
     newTrial(rng) {
@@ -52,7 +53,7 @@ export function createListTask() {
           h('span', { class: 'avatar', style: { background: AVATAR_COLORS[i % AVATAR_COLORS.length] } }, initials),
           h('span', { class: 'contact-name' }, name)));
       });
-      area.scrollTop = 0;
+      scroll.setScrollTop(0);
       lastScrollTop = 0;
       scrollPx = 0;
       return { prompt: [h('span', {}, 'Call '), h('b', {}, target)], label: target, meta: { targetIndex: idx } };
@@ -86,12 +87,12 @@ export function createListTask() {
       if (!anchor) return;
       const { el, offset } = anchor;
       anchor = null;
-      area.scrollTop = Math.max(0, el.offsetTop - offset);
-      lastScrollTop = area.scrollTop; // programmatic, not user scrolling
+      scroll.setScrollTop(Math.max(0, el.offsetTop - offset)); // programmatic, not user scrolling
+      lastScrollTop = area.scrollTop;
     },
 
     unmount() {
-      area.removeEventListener('scroll', onScroll);
+      scroll.stop();
       area.classList.remove('scrolls');
       clear(area);
     },

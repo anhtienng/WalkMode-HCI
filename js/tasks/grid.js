@@ -1,13 +1,13 @@
 // Task 1 — App launcher grid: "Open Camera". Positions are reshuffled every trial.
 
-import { h, clear, now } from '../util.js';
+import { h, clear, now, watchScroll } from '../util.js';
 import { shuffle } from '../rng.js';
 import { APPS } from './data.js';
 
 export function createGridTask() {
   let area, grid, target, lastTargetId = null, order = [];
   let lastScrollT = -Infinity;
-  const onScroll = () => { lastScrollT = now(); };
+  let scroll = null;
 
   return {
     id: 'grid',
@@ -19,7 +19,7 @@ export function createGridTask() {
       clear(area);
       // Fits without scrolling on typical phones; scrolls only as a fallback on very small screens.
       area.classList.add('scrolls');
-      area.addEventListener('scroll', onScroll, { passive: true });
+      scroll = watchScroll(area, () => { lastScrollT = now(); });
       grid = h('div', { class: 'app-grid' });
       area.append(h('div', { class: 'grid-wrap' }, grid));
     },
@@ -34,7 +34,7 @@ export function createGridTask() {
           h('div', { class: 'app-icon', style: { background: app.color } }, app.mono),
           h('div', { class: 'app-label' }, app.name)));
       }
-      area.scrollTop = 0;
+      scroll.setScrollTop(0);
       return {
         prompt: [h('span', {}, 'Open '), h('b', {}, target.name)],
         label: target.name,
@@ -53,8 +53,10 @@ export function createGridTask() {
 
     extra: () => ({ gridOverflow: area.scrollHeight > area.clientHeight + 1 }), // screen too small for the grid
 
+    afterModeChange() { scroll.mute(); }, // a smaller layout can clamp scrollTop
+
     unmount() {
-      area.removeEventListener('scroll', onScroll);
+      scroll.stop();
       area.classList.remove('scrolls');
       clear(area);
     },
