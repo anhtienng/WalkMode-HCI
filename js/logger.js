@@ -167,7 +167,11 @@ export function trackTaps({ onDown, onTap, cfg = CONFIG.tap }) {
   const downs = new Map(); // pointerId → down info (overlapping two-thumb taps are each tracked)
   const pd = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const target = e.target instanceof Element ? e.target : null;
+    // Use the element under the contact point, not e.target: Chrome's touch adjustment retargets a
+    // touch that lands in a gap to the nearest button (e.target), while Safari does not. Classifying
+    // by e.target would turn Android near-misses into hits/selection errors and fire those buttons.
+    const landed = document.elementFromPoint(e.clientX, e.clientY);
+    const target = landed instanceof Element ? landed : e.target instanceof Element ? e.target : null;
     const down = {
       x: e.clientX, y: e.clientY, t: now(),
       pointerType: e.pointerType,

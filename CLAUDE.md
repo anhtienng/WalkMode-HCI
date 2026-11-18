@@ -32,6 +32,7 @@ Hosted on GitHub Pages: https://anhtienng.github.io/WalkMode-HCI/. Phones only e
 - **All tunables live in `js/config.js`.** `js/adapt.js` generates the per-mode CSS variables from it. Don't hard-code sizes in CSS.
 - **Pure modules must stay DOM-free** so the Node tests can import them: `detector.js`, `taps.js`, `latin.js`, `rng.js`, `signals.js`, `config.js`.
 - **Taps are classified at touch-down.** Classes are `hit`, `selection_error`, `miss`, `chrome` and `ignored`.
+  The target is the element under the contact point (`elementFromPoint`), not `e.target`: Chrome's touch adjustment retargets a touch in a gap to the nearest button, Safari's doesn't.
 - **`[data-chrome]` marks app UI** (header, footer, demo bar); taps there are excluded from task measures.
 - **Option-button groups must use `<div class="field">`, never `<label>`.** A label forwards taps on its text to the first button inside it, which silently recorded wrong answers once.
 - **The session schema is `walkmode-session/1`.** `analysis/analyze.py` and `analysis/make_synthetic.py` both depend on it; change all three together.
