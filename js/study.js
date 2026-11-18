@@ -214,6 +214,16 @@ export function renderStudy(view, ctx, params = {}) {
     });
   }
 
+  /** Where the sensor screen's Continue leads; after a resume that is not always practice. */
+  function nextStepLabel(session) {
+    if (session.stage === 'blocks') {
+      const pending = session.blocks.find((b) => b.tlxPending);
+      return pending ? `Continue to the block ${pending.index + 1} questionnaire` : `Continue to block ${session.blocks.length + 1}`;
+    }
+    if (session.stage === 'survey') return 'Continue to the final questions';
+    return 'Continue to practice';
+  }
+
   async function sensorScreen(session) {
     for (;;) {
       if (cancelled) return false;
@@ -221,7 +231,7 @@ export function renderStudy(view, ctx, params = {}) {
         clear(view);
         const kv = h('dl', { class: 'kv' });
         const warn = h('div', { class: 'banner banner-warn', hidden: true });
-        const cont = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => done('continue') }, 'Continue to practice');
+        const cont = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => done('continue') }, nextStepLabel(session));
         const update = () => {
           const st = motion.status();
           clear(kv).append(
