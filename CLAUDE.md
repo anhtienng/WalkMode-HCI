@@ -13,17 +13,16 @@ Hosted on GitHub Pages: https://anhtienng.github.io/WalkMode-HCI/. Phones only e
 ## Commands
 - App: `python3 -m http.server 8000`, then open `localhost:8000/?sim=1`. On a desktop the sensor is simulated; press **W** to toggle walking.
 - Tests: `npm test` (Node ≥ 18; `node --test tests/*.test.mjs`).
+- Browser walkthrough: `npm run e2e` (Playwright, WebKit + Chromium, ~7 min; needs `npx playwright install chromium webkit`). `npm run screenshots` regenerates `report/screenshots/`.
 - Analysis: `pip install -r analysis/requirements.txt`, then `python analysis/analyze.py` (reads `data/*.json`).
 - Pipeline test: `python analysis/make_synthetic.py && python analysis/analyze.py --data analysis/synthetic`.
 - Report: Overleaf, or `cd report && latexmk -pdf walkmode.tex` (needs `acmart`).
 
 ## Current state (as of 2026-11-18)
-- **The UI has never run in a real browser.** It was built on a cluster with no browser. What was checked:
-  - unit tests;
-  - a Node import smoke test of every module;
-  - a careful code review, whose bugs were fixed.
-
-  The first priority is to click through the whole study flow in a browser (Playwright, or manually in Chrome/Safari), then on an iPhone and an Android phone via Pages.
+- **The UI has run end to end in Playwright** (WebKit and Chromium with mobile emulation and touch, simulated sensor), on 2026-11-18. `npm run e2e` repeats that walkthrough; the bugs it found are fixed.
+  - Not yet tried on a real iPhone and Android phone via Pages (real sensors, real Safari/Chrome, HTTPS). That is the next priority.
+  - WebKit has no touch-move in Playwright, so there drags and held fingers are dispatched as pointer events from script. Chromium uses real CDP touch.
+- `report/screenshots/` comes from `npm run screenshots` (WebKit, iPhone 14, simulated sensor).
 - **`report/generated/` contains SYNTHETIC placeholder outputs** (figures, `tables.tex`, `numbers.tex`). The report shows a red banner while `\IsSynthetic=1`. Never present these numbers as results. Re-run `analyze.py` on real data.
 - `report/walkmode.tex` has `\todo{}` markers for participants, apparatus, route and interpretation. `references.bib` was written from memory and every entry must be verified.
 - No participant data has been collected yet.

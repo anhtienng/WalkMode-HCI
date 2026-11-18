@@ -87,6 +87,23 @@ module load nodejs/24.22.3     # on the cluster
 npm test                        # node --test tests/*.test.mjs
 ```
 
+### Browser walkthrough (Playwright)
+
+`tests/e2e/` drives the app with touch input in WebKit (closest to iPhone Safari) and Chromium, on an iPhone 14 screen (390 × 664) and a small 375 × 548 screen:
+- `session.spec.mjs` runs a complete session as **P99** with the simulated sensor: setup, calibration, practice, 4 blocks with NASA-TLX, survey and export. It includes deliberate wrong taps and taps in gaps or on labels, a list scroll, a finger held down while the layout wants to change, a block restart, and reloads in the middle of a block and during a TLX. It then checks the exported JSON tap by tap and runs `analysis/analyze.py` on it, writing into `test-results/`, not `data/` or `report/generated/`.
+- `pages.spec.mjs` covers Home, Demo, Sensor monitor and Sessions.
+
+Both fail on any console error.
+
+```bash
+npm install
+npx playwright install chromium webkit
+npm run e2e            # ~7 min; serves the repo with python3 -m http.server 8000 (or reuses a running one)
+npm run screenshots    # WebKit iPhone 14 only; rewrites the figures in report/screenshots/
+```
+
+The analysis step uses `.venv/bin/python` if it exists, otherwise `python3` (override with `PYTHON=…`). It is skipped with a warning if numpy, pandas, scipy or matplotlib is missing. Traces and the P99 export land in `test-results/`, which is git-ignored.
+
 ## How it works
 
 ```

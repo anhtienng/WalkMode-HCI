@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
+    "e2e": "playwright test -c tests/e2e/playwright.config.mjs",
+    "screenshots": "E2E_SAVE_SCREENSHOTS=1 playwright test -c tests/e2e/playwright.config.mjs --project=webkit-iphone14 session.spec",
     "serve": "python3 -m http.server 8000"
   },
   "devDependencies": {
