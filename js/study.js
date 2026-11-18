@@ -419,6 +419,12 @@ export function renderStudy(view, ctx, params = {}) {
         location.hash = '#/';
         return;
       }
+      if (session.status === 'complete') {
+        // e.g. a reload on the Thank-you page, whose URL is this resume link: show the export page,
+        // not the sensor screen, and don't make the finished session current again.
+        showDone(session);
+        return;
+      }
       if (session.currentBlock) {
         session.abortedBlocks.push({ ...session.currentBlock, abortedAt: Date.now(), reason: 'resumed' });
         session.currentBlock = null;
