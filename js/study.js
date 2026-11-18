@@ -341,10 +341,12 @@ export function renderStudy(view, ctx, params = {}) {
         h('div', { class: 'chips' }, session.order.map((code, k) =>
           h('span', { class: `chip ${k < i ? 'is-done' : k === i ? 'is-current' : ''}` }, `${k + 1}`))),
         start));
+      // Desktop testing: the simulated participant starts walking when told to, before tapping Start,
+      // so the detector already reports walking when the block begins (as with a real participant).
+      if (motion.source === 'sim') motion.setSimWalking(walking);
       await waitClick(start);
       if (cancelled) return;
 
-      if (motion.source === 'sim') motion.setSimWalking(walking); // desktop testing convenience
       adapter.setEnabled(cond.iface === 'walkmode', 'block-start');
       const log = new BlockLog({ index: i, condition: cond, motion, adapter });
       await countdown(CONFIG.countdownSec);
@@ -488,6 +490,7 @@ export function renderStudy(view, ctx, params = {}) {
     for (const d of [...disposers]) d();
     adapter.setOverride(null, 'leave');
     adapter.setEnabled(false, 'leave');
+    if (motion.source === 'sim') motion.setSimWalking(false);
     document.body.classList.remove('in-study');
     removeEventListener('beforeunload', guard);
     keepAwake(false);
