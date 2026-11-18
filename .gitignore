@@ -18,3 +18,7 @@ report/*.synctex.gz
 report/acmart.cls
 report/ACM-Reference-Format.bst
 .DS_Store
+# Node / Playwright (npm run e2e)
+node_modules/
+test-results/
+playwright-report/
