@@ -115,14 +115,14 @@ devicemotion ──► WalkDetector ──state──► Adapter ──data-mode
 
 ### Walking detector (`js/detector.js`)
 
-The detector works on the magnitude of acceleration including gravity, which doesn't depend on how the phone is held. It removes gravity with a 1 s moving average and smooths the result lightly. Every 100 ms it computes three features over a 2.5 s window:
+The detector works on the magnitude of acceleration including gravity, which doesn't depend on how the phone is held. It removes gravity with a 1 s moving average and smooths the result lightly. Every 100 ms it computes three features over a 2 s window:
 - **σ**: motion variability.
 - **Cadence**: steps per second, from peaks in the signal.
 - **Rhythm regularity**: the coefficient of variation of the intervals between steps.
 
-A window counts as walking when σ ≥ 0.6 m/s², cadence is 1.2–3 Hz and the rhythm is regular. Hysteresis then decides the state: walking-like windows must persist 1.2 s to switch on, and still-like windows 2.5 s to switch off. The rhythm check is what keeps tap jolts from counting as walking.
+A window counts as walking when σ ≥ 0.6 m/s², cadence is 1.2–3 Hz and the rhythm is regular. Hysteresis then decides the state: walking-like windows must persist 0.3 s to switch on, and still-like windows 1 s to switch off. The rhythm check is what keeps tap jolts from counting as walking.
 
-Calibration sets per-participant thresholds. In simulation the detector switches on about 2.6 s after walking starts, switches off about 4 s after stopping, and ignores both tap jolts and 1.5 s pauses (see the tests).
+Calibration sets per-participant thresholds. In simulation the detector switches on about 1.6 s after walking starts and off about 2 s after stopping. It ignores tap jolts and pauses of up to about 1 s; a pause of 1.5 s or more returns the standard layout (see the tests). The hold times are short on purpose, to favour responsiveness.
 
 ### Adaptation (`js/adapt.js`)
 

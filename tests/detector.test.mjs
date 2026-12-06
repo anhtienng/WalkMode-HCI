@@ -40,13 +40,13 @@ test('irregular tap jolts while standing do not trigger walking', () => {
   }
 });
 
-test('walking at 1.8 Hz is detected within 3 s', () => {
+test('walking at 1.8 Hz is detected within 2 s', () => {
   for (const seed of [7, 8, 9]) {
     const { events } = run([['still', 5], ['walking', 10]], { seed });
     assert.ok(events.length >= 1, 'should detect walking');
     assert.equal(events[0].state, 'walking');
     const latency = events[0].t - 5;
-    assert.ok(latency > 0 && latency < 3.0, `latency ${latency.toFixed(2)} s (seed ${seed})`);
+    assert.ok(latency > 0 && latency < 2.0, `latency ${latency.toFixed(2)} s (seed ${seed})`);
   }
 });
 
@@ -55,16 +55,16 @@ test('gentle walking (phone held steady while reading) is still detected', () =>
   assert.ok(events.some((e) => e.state === 'walking'));
 });
 
-test('a brief 1.5 s pause does not flip back to stationary', () => {
-  const { events } = run([['walking', 10], ['still', 1.5], ['walking', 10]], { seed: 11 });
+test('a brief 1 s pause does not flip back to stationary', () => {
+  const { events } = run([['walking', 10], ['still', 1.0], ['walking', 10]], { seed: 11 });
   assert.deepEqual(events.map((e) => e.state), ['walking']);
 });
 
-test('stopping returns to stationary within 6 s', () => {
+test('stopping returns to stationary within 3 s', () => {
   const { events } = run([['walking', 10], ['still', 12]], { seed: 12 });
   assert.deepEqual(events.map((e) => e.state), ['walking', 'stationary']);
   const latency = events[1].t - 10;
-  assert.ok(latency < 6, `exit latency ${latency.toFixed(2)} s`);
+  assert.ok(latency < 3, `exit latency ${latency.toFixed(2)} s`);
 });
 
 test('sensor gap resets filters without throwing', () => {

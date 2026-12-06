@@ -40,7 +40,7 @@ export const CONFIG = {
   detector: {
     gravityTauSec: 1.0,   // EMA time constant used to estimate (and remove) gravity
     smoothTauSec: 0.04,   // light low-pass on the dynamic signal (~4 Hz)
-    windowSec: 2.5,       // sliding feature window
+    windowSec: 2.0,       // sliding feature window (1.5 s misses gentle walking)
     evalEverySec: 0.1,    // how often features/state are recomputed
     enterSigma: 0.6,      // σ needed to count a window as walking-like
     exitSigma: 0.35,      // σ below which a window is still-like
@@ -49,8 +49,9 @@ export const CONFIG = {
     maxIntervalCV: 0.45,  // step intervals must be regular (coefficient of variation)
     peakK: 0.6,           // peak threshold = mean + k·σ
     minPeakGapSec: 0.3,   // merge peaks closer than this (double-bump steps)
-    enterHoldSec: 1.2,    // walking-like must persist this long before switching to walking
-    exitHoldSec: 2.5,     // still-like must persist this long before switching back
+    enterHoldSec: 0.3,    // walking-like must persist this long before switching to walking
+    exitHoldSec: 1.0,     // still-like must persist this long before switching back
+                          // (short holds favour responsiveness: pauses of ~1.5 s or more return the standard layout)
   },
 
   adaptation: {
