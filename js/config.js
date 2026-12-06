@@ -4,7 +4,7 @@
 
 export const CONFIG = {
   appVersion: '1.0.0',
-  schema: 'walkmode-session/1',
+  schema: 'walkmode-session/2',   // 2: two walking conditions, no questionnaires
 
   // UI size tokens per mode. Applied as CSS custom properties on <html data-mode="...">.
   sizes: {
@@ -64,8 +64,7 @@ export const CONFIG = {
   },
 
   // Trials per task per block, and per-task timeouts (s).
-  trials: { grid: 10, list: 6, nav: 5 },
-  practice: { grid: 2, list: 1, nav: 1 },
+  trials: { grid: 4, list: 4, nav: 4 },   // 4 targets per task: 12 per block
   timeoutSec: { grid: 15, list: 20, nav: 25 },
   interTrialMs: 350,
   countdownSec: 3,
@@ -73,19 +72,16 @@ export const CONFIG = {
   // Tap recognition (pointer down → up).
   tap: { maxMovePx: 15, maxDurationMs: 800 },
 
-  // Calibration stage lengths (s); the first `warmupSec` of each stage is discarded.
-  calibration: { stillSec: 10, walkSec: 12, warmupSec: 2.5 },
-
   // Desktop simulation source (press W to toggle walking).
   sim: { rateHz: 60, walkFreqHz: 1.8, walkAmp: 1.8, noise: 0.08, tapSpikeProb: 0.015 },
 };
 
-// The four study conditions. Index order is used by the Latin square.
+// The two study conditions, both while walking (compared with paired t-tests).
+// Index order is used by the counterbalancing square in js/latin.js: odd participants get
+// Standard first, even participants WalkMode first.
 export const CONDITIONS = [
-  { code: 'STD-STAND', iface: 'standard', mobility: 'standing' },
-  { code: 'STD-WALK',  iface: 'standard', mobility: 'walking'  },
-  { code: 'WM-STAND',  iface: 'walkmode', mobility: 'standing' },
-  { code: 'WM-WALK',   iface: 'walkmode', mobility: 'walking'  },
+  { code: 'STD-WALK', iface: 'standard', mobility: 'walking' },
+  { code: 'WM-WALK',  iface: 'walkmode', mobility: 'walking' },
 ];
 
 export const IFACE_LABEL = { standard: 'Standard', walkmode: 'WalkMode' };

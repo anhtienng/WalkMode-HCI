@@ -41,7 +41,7 @@ export function renderHome(view, { motion }) {
     h('div', { class: 'menu-list' },
       resume,
       h('a', { class: 'menu-item', href: '#/study' },
-        h('div', {}, h('strong', {}, 'New study session'), h('span', {}, 'Setup → practice → 4 blocks → questionnaires → export')), chev()),
+        h('div', {}, h('strong', {}, 'New study session'), h('span', {}, '2 walking blocks (Standard, WalkMode) → export')), chev()),
       h('a', { class: 'menu-item', href: '#/demo' },
         h('div', {}, h('strong', {}, 'Demo'), h('span', {}, 'Try the tasks freely; force or auto-switch the layout')), chev()),
       h('a', { class: 'menu-item', href: '#/monitor' },

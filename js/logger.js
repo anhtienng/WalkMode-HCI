@@ -24,7 +24,7 @@ export function deviceInfo() {
   };
 }
 
-export function createSession({ participantId, order, orderRow, posture, demographics, sensor, thresholds }) {
+export function createSession({ participantId, order, orderRow, sensor, thresholds }) {
   const t = Date.now();
   return {
     schema: CONFIG.schema,
@@ -34,22 +34,16 @@ export function createSession({ participantId, order, orderRow, posture, demogra
     createdAt: t,
     updatedAt: t,
     status: 'in-progress',
-    stage: 'setup',
+    stage: 'blocks',
     order,
     orderRow,
-    posture,
-    demographics,
     device: deviceInfo(),
     sensor,
     thresholds,
-    calibration: null,
     config: JSON.parse(JSON.stringify(CONFIG)),
-    practice: null,
     blocks: [],
     abortedBlocks: [],
     currentBlock: null,
-    preference: null,
-    notes: '',
   };
 }
 

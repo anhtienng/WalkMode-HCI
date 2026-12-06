@@ -160,34 +160,3 @@ export class WalkDetector {
     return null;
   }
 }
-
-/**
- * Per-participant thresholds from calibration.
- * stillSigma / walkSigma are typical (median) σ values measured while standing-and-tapping and while walking.
- */
-export function calibrateThresholds(stillSigma, walkSigma, defaults = DEFAULT_DETECTOR) {
-  const ok = Number.isFinite(stillSigma) && Number.isFinite(walkSigma) &&
-    walkSigma > stillSigma * 1.8 && walkSigma - stillSigma > 0.2;
-  if (!ok) {
-    return {
-      ok: false,
-      reason: 'Walking and standing motion were too similar; keeping default thresholds.',
-      enterSigma: defaults.enterSigma,
-      exitSigma: defaults.exitSigma,
-    };
-  }
-  const span = walkSigma - stillSigma;
-  const r = (x) => Math.round(x * 1000) / 1000;
-  return {
-    ok: true,
-    enterSigma: r(stillSigma + 0.4 * span),
-    exitSigma: r(stillSigma + 0.2 * span),
-  };
-}
-
-export function median(xs) {
-  const a = xs.filter(Number.isFinite).slice().sort((x, y) => x - y);
-  if (!a.length) return NaN;
-  const m = Math.floor(a.length / 2);
-  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
-}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WalkDetector, computeFeatures, calibrateThresholds, median } from '../js/detector.js';
+import { WalkDetector, computeFeatures } from '../js/detector.js';
 import { createSignal } from '../js/signals.js';
 import { mulberry32 } from '../js/rng.js';
 
@@ -95,18 +95,4 @@ test('computeFeatures reports cadence of a clean sinusoid', () => {
   assert.ok(Math.abs(f.cadence - 2) < 0.1, `cadence ${f.cadence}`);
   assert.ok(f.cv < 0.1);
   assert.ok(Math.abs(f.sigma - Math.SQRT1_2) < 0.05);
-});
-
-test('calibration places thresholds between standing and walking σ', () => {
-  const c = calibrateThresholds(0.15, 1.4);
-  assert.equal(c.ok, true);
-  assert.ok(c.exitSigma > 0.15 && c.exitSigma < c.enterSigma && c.enterSigma < 1.4);
-  const bad = calibrateThresholds(0.5, 0.6);
-  assert.equal(bad.ok, false);
-});
-
-test('median', () => {
-  assert.equal(median([3, 1, 2]), 2);
-  assert.equal(median([4, 1, 2, 3]), 2.5);
-  assert.ok(Number.isNaN(median([])));
 });

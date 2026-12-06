@@ -59,7 +59,7 @@ export function renderMonitor(view, { motion }) {
         'Turn-on / Turn-off delay: how long walking or stillness must last before the layout switches. ' +
         'Recognising steps adds about 1–1.5 s. Shorter delays switch faster; longer ones ride out brief stops.'),
       h('p', { class: 'small' }, `Defaults: walk ${d.enterSigma}, stop ${d.exitSigma}, turn-on ${d.enterHoldSec}\u00a0s, turn-off ${d.exitHoldSec}\u00a0s. ` +
-        "A study session's calibration replaces the two thresholds for that participant; the delays saved here apply to every session on this phone.")),
+        'Settings saved here are used in every study session on this phone and recorded with its data.')),
     h('div', { class: 'card stack' }, h('strong', {}, 'Source'), simRow)));
 
   const offSample = motion.on('sample', (s) => {

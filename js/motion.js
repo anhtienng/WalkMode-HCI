@@ -8,7 +8,7 @@ import { Emitter, store, now } from './util.js';
 
 const THRESH_KEY = 'walkmode:thresholds';
 // Detector settings that can be tuned on the Sensor monitor and saved on the device.
-// Calibration sets only the two σ thresholds; the hold times ("delays") stay as saved here.
+// Every study session uses (and records) the values saved here.
 const TUNABLE = ['enterSigma', 'exitSigma', 'enterHoldSec', 'exitHoldSec'];
 const pick = (src, fallback = {}) => Object.fromEntries(TUNABLE.map((k) => [k, src[k] ?? fallback[k]]));
 

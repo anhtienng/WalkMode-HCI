@@ -14,25 +14,24 @@ export function blockSummary(b) {
   const walkFrac = b.motion?.length ? b.motion.filter((m) => m.state === 'walking').length / b.motion.length : NaN;
   const switches = (b.modeTimeline || []).filter((m) => !m.initial).length;
   return {
-    label: b.practice ? 'Practice' : `${IFACE_LABEL[b.condition.iface]} · ${MOBILITY_LABEL[b.condition.mobility]}`,
+    label: `${IFACE_LABEL[b.condition.iface]} · ${MOBILITY_LABEL[b.condition.mobility]}`,
     n: tr.length,
     successPct: tr.length ? (100 * ok.length) / tr.length : NaN,
     timeS: mean(ok.map((t) => t.durationMs / 1000)),
     errPerTrial: mean(tr.map((t) => t.selectionErrors)),
     missPerTrial: mean(tr.map((t) => t.misses)),
-    tlx: b.tlx?.raw,
     walkPct: 100 * walkFrac,
     switches,
   };
 }
 
 export function summaryTable(s) {
-  const rows = [s.practice, ...(s.blocks || [])].filter(Boolean).map(blockSummary);
+  const rows = (s.blocks || []).map(blockSummary);
   return h('div', { class: 'table-wrap' }, h('table', { class: 'simple' },
-    h('thead', {}, h('tr', {}, ['Block', 'n', 'OK %', 'Time s', 'Err/tr', 'Miss/tr', 'TLX', 'Walk %', 'Switch'].map((c) => h('th', {}, c)))),
+    h('thead', {}, h('tr', {}, ['Block', 'n', 'OK %', 'Time s', 'Err/tr', 'Miss/tr', 'Walk %', 'Switch'].map((c) => h('th', {}, c)))),
     h('tbody', {}, rows.map((r) => h('tr', {},
       h('td', {}, r.label), h('td', {}, r.n), h('td', {}, fmt(r.successPct, 0)), h('td', {}, fmt(r.timeS)),
-      h('td', {}, fmt(r.errPerTrial)), h('td', {}, fmt(r.missPerTrial)), h('td', {}, fmt(r.tlx, 1)),
+      h('td', {}, fmt(r.errPerTrial)), h('td', {}, fmt(r.missPerTrial)),
       h('td', {}, fmt(r.walkPct, 0)), h('td', {}, r.switches))))));
 }
 
@@ -57,7 +56,7 @@ export function exportPanel(s) {
     msg);
   return h('div', { class: 'card' },
     h('h2', { style: { marginTop: 0 } }, `${s.participantId} · ${s.status}`),
-    h('p', { class: 'small' }, `${fmtDateTime(s.createdAt)} · ${s.blocks.length}/${s.order.length} blocks · sensor: ${s.sensor?.source ?? '?'}${s.calibration ? ' · calibrated' : ''}`),
+    h('p', { class: 'small' }, `${fmtDateTime(s.createdAt)} · ${s.blocks.length}/${s.order.length} blocks · sensor: ${s.sensor?.source ?? '?'}`),
     summaryTable(s),
     h('div', { style: { height: '12px' } }),
     btns);

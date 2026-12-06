@@ -26,14 +26,14 @@ from pathlib import Path
 
 import numpy as np
 
+SCHEMA = "walkmode-session/2"  # must match CONFIG.schema in js/config.js and analysis/analyze.py
+# The two conditions, both while walking (same order as CONDITIONS in js/config.js).
 CONDITIONS = [
-    {"code": "STD-STAND", "iface": "standard", "mobility": "standing"},
     {"code": "STD-WALK", "iface": "standard", "mobility": "walking"},
-    {"code": "WM-STAND", "iface": "walkmode", "mobility": "standing"},
     {"code": "WM-WALK", "iface": "walkmode", "mobility": "walking"},
 ]
-SQUARE = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]]  # same Williams square as js/latin.js
-TRIALS = {"grid": 10, "list": 6, "nav": 5}
+SQUARE = [[0, 1], [1, 0]]  # same AB/BA square as js/latin.js (odd participants Standard first)
+TRIALS = {"grid": 4, "list": 4, "nav": 4}  # CONFIG.trials in js/config.js
 # detector settings in effect (js/config.js defaults; tunable on the Sensor monitor)
 THRESHOLDS = {"enterSigma": 0.6, "exitSigma": 0.35, "enterHoldSec": 0.3, "exitHoldSec": 1.0}
 APPS = ["Camera", "Photos", "Mail", "Maps", "Music", "Clock", "Notes", "Wallet", "Weather", "Phone",
@@ -60,17 +60,15 @@ def tap_outcome(rng, w, h, gap, sigma):
 def simulate_session(pid: str, row: int, rng: np.random.Generator, t0_ms: int) -> dict:
     skill = math.exp(rng.normal(0, 0.18))        # participant speed factor
     steadiness = math.exp(rng.normal(0, 0.20))   # participant tap-scatter factor
-    tlx_offset = rng.normal(0, 8)
     order = [CONDITIONS[i]["code"] for i in SQUARE[row]]
     blocks = []
-    clock = t0_ms + 5 * 60_000
+    clock = t0_ms + 30_000  # Start screen + sensor check
 
     for bi, code in enumerate(order):
         cond = next(c for c in CONDITIONS if c["code"] == code)
         walking = cond["mobility"] == "walking"
         wm = cond["iface"] == "walkmode"
-        latency = float(rng.normal(2.7, 0.4)) if walking else None   # detector onset (s) after block start
-        false_pos = (not walking) and rng.random() < 0.08              # rare false alarm while standing
+        latency = float(rng.normal(1.8, 0.3)) if walking else None   # detector onset (s) after block start
         sigma = (13.0 if walking else 6.5) * steadiness   # px per axis (~2 mm standing, ~3.3 mm walking)
         slow = 1.18 if walking else 1.0
 
@@ -80,8 +78,6 @@ def simulate_session(pid: str, row: int, rng: np.random.Generator, t0_ms: int) -
             t += 2.0  # segment intro screen
             for k in range(n):
                 det_walk = walking and t >= latency
-                if false_pos and 30 < t < 36:
-                    det_walk = True
                 mode = "walking" if (wm and det_walk) else "standard"
                 steps = ["grid"] if task == "grid" else ["list"] if task == "list" else ["cat", "switch"]
                 start = t
@@ -143,8 +139,6 @@ def simulate_session(pid: str, row: int, rng: np.random.Generator, t0_ms: int) -
         motion = []
         for s in range(int(dur_s)):
             w_on = walking and s >= latency
-            if false_pos and 30 < s < 36:
-                w_on = True
             motion.append({
                 "t": s * 1000,
                 "sigma": round(float(rng.normal(1.15, 0.15) if walking and s > 1 else abs(rng.normal(0.14, 0.04))), 3),
@@ -160,61 +154,30 @@ def simulate_session(pid: str, row: int, rng: np.random.Generator, t0_ms: int) -
             det_tl.append({"t": round(latency * 1000), "state": "walking"})
             if wm:
                 timeline.append({"t": round(latency * 1000) + 300, "from": "standard", "to": "walking", "reason": "detector", "deferredMs": 300, "detector": "walking"})
-        if false_pos:
-            det_tl += [{"t": 30_000, "state": "walking"}, {"t": 36_000, "state": "stationary"}]
-            if wm:
-                timeline += [{"t": 30_200, "from": "standard", "to": "walking", "reason": "detector", "deferredMs": 200, "detector": "walking"},
-                             {"t": 36_400, "from": "walking", "to": "standard", "reason": "detector", "deferredMs": 400, "detector": "stationary"}]
-
-        base = 22 + (20 if walking else 0) - (9 if (walking and wm) else 0) + tlx_offset
-        tlx = {}
-        for key, shift in [("mental", -2), ("physical", 6 if walking else -6), ("temporal", 0), ("performance", -4), ("effort", 3), ("frustration", -3)]:
-            tlx[key] = int(np.clip(round((base + shift + rng.normal(0, 9)) / 5) * 5, 0, 100))
-        tlx["raw"] = round(sum(tlx.values()) / 6, 1)
 
         blocks.append({
             "index": bi, "practice": False, "condition": cond,
             "startedAt": clock, "endedAt": clock + round(dur_s * 1000), "durationMs": round(dur_s * 1000),
             "thresholds": THRESHOLDS, "sensorSource": "device",
             "trials": trials, "taps": taps, "modeTimeline": timeline, "detectorTimeline": det_tl,
-            "motion": motion, "tlx": tlx,
+            "motion": motion,
         })
-        clock += round(dur_s * 1000) + 120_000
+        clock += round(dur_s * 1000) + 60_000  # short break between the two blocks
 
-    def choose(p):
-        return ["standard", "walkmode", "none"][int(rng.choice(3, p=p))]
-
-    pref = {
-        "standing": choose([0.35, 0.25, 0.40]),
-        "walking": choose([0.12, 0.78, 0.10]),
-        "overall": choose([0.20, 0.65, 0.15]),
-        "likert": {
-            "noticed": int(np.clip(round(rng.normal(5.8, 0.9)), 1, 7)),
-            "disruptive": int(np.clip(round(rng.normal(2.6, 1.1)), 1, 7)),
-            "easierWalking": int(np.clip(round(rng.normal(5.9, 0.9)), 1, 7)),
-            "detectionAccurate": int(np.clip(round(rng.normal(5.4, 1.0)), 1, 7)),
-            "wouldUse": int(np.clip(round(rng.normal(5.1, 1.2)), 1, 7)),
-        },
-        "liked": "", "disliked": "", "comments": "",
-    }
     return {
-        "schema": "walkmode-session/1", "appVersion": "1.0.0", "synthetic": True,
+        "schema": SCHEMA, "appVersion": "1.0.0", "synthetic": True,
         "sessionId": f"syn_{pid}", "participantId": pid,
         "createdAt": t0_ms, "updatedAt": clock, "completedAt": clock,
         "status": "complete", "stage": "done", "order": order, "orderRow": row,
-        "posture": {"hand": "right", "grip": "one-thumb"},
-        "demographics": {"ageRange": str(rng.choice(["18-24", "25-34"])), "gender": "", "handedness": "right",
-                          "phoneOS": str(rng.choice(["ios", "android"])), "phoneHours": "3-5", "walkUseFreq": "often"},
         "device": {"userAgent": "synthetic", "screenW": 390, "screenH": 844, "viewportW": 390, "viewportH": 700, "dpr": 3},
         "sensor": {"source": "device"}, "thresholds": THRESHOLDS,
-        "calibration": None, "config": {}, "practice": None, "blocks": blocks, "abortedBlocks": [],
-        "currentBlock": None, "preference": pref, "notes": "SYNTHETIC — pipeline test only",
+        "config": {}, "blocks": blocks, "abortedBlocks": [], "currentBlock": None,
     }
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("-n", type=int, default=12, help="participants (use a multiple of 4)")
+    ap.add_argument("-n", type=int, default=12, help="participants (use an even number, for the AB/BA balance)")
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "synthetic")
     args = ap.parse_args()
@@ -225,7 +188,7 @@ def main():
     t0 = int(time.time() * 1000)
     for i in range(1, args.n + 1):
         pid = f"S{i:02d}"
-        s = simulate_session(pid, (i - 1) % 4, rng, t0 + i * 3_600_000)
+        s = simulate_session(pid, (i - 1) % len(SQUARE), rng, t0 + i * 3_600_000)
         (args.out / f"walkmode_{pid}_synthetic.json").write_text(json.dumps(s))
     print(f"wrote {args.n} SYNTHETIC sessions to {args.out}")
 

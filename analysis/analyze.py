@@ -1,29 +1,26 @@
 #!/usr/bin/env python3
 """WalkMode study analysis.
 
-Reads session JSON files exported by the app, builds tidy tables, runs the
-2 (Interface: Standard, WalkMode) x 2 (Mobility: Standing, Walking)
-within-subjects analysis, and writes figures + LaTeX for the report.
+Reads session JSON files exported by the app (schema walkmode-session/2), builds tidy tables,
+compares the two within-subjects conditions, both while walking (Interface: Standard vs
+WalkMode, order counterbalanced AB/BA), and writes figures + LaTeX for the report.
 
     module load scipy-stack/2026a            # on the cluster (numpy, pandas, scipy, matplotlib)
     python analysis/analyze.py               # reads data/*.json
     python analysis/analyze.py --data analysis/synthetic   # pipeline test with synthetic data
 
 Outputs
-    analysis/output/   tidy CSVs (trials, taps, tlx, blocks, prefs, agg), stats.json, summary.md
-    report/generated/  fig_*.pdf/.png, tables.tex, numbers.tex (macros used by report/walkmode.tex)
+    analysis/output/   tidy CSVs (trials, taps, blocks, participants, agg), stats.json, summary.md
+    report/generated/  fig_*.pdf/.png, tables.tex, numbers.tex (LaTeX macros for the report)
 
 Statistics
     * Completion time: geometric mean of successful trials per participant x condition,
-      analysed on the log scale.
-    * Selection errors and missed taps: mean per trial. NASA-TLX: raw (unweighted) mean of 6 scales.
-    * 2x2 repeated-measures ANOVA. With two levels per factor every effect has 1 df, so each
-      F equals t^2 of the corresponding per-participant contrast (exact, no sphericity issue).
-    * Planned comparisons (Standard vs WalkMode within Walking and within Standing):
-      paired t-test on log time, Wilcoxon signed-rank for errors / misses / TLX, Holm-corrected
-      within each measure. Effect size: dz for t-tests, r = Z / sqrt(N) for Wilcoxon.
-    * Standing equivalence for time (H3): TOST on log time, bounds +-10 %.
-    * Preferences: binomial test (WalkMode vs Standard, "no preference" excluded).
+      tested on the log scale. Selection errors and missed taps: mean per trial.
+    * One two-tailed paired t-test per measure, WalkMode vs Standard, one value per participant
+      and condition. Holm correction over the three measures. Reported: M (SD) per condition,
+      mean difference with 95% CI (for time: ratio WalkMode/Standard), t(df), p, d_z.
+    * Descriptives for the report: participants, data, detector behaviour, tap accuracy,
+      per-task time change.
 """
 from __future__ import annotations
 
@@ -41,27 +38,26 @@ try:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    import matplotlib.ticker
+
     from matplotlib.patches import Rectangle
 except ImportError as e:  # pragma: no cover
     sys.exit(f"Missing dependency ({e.name}). On the cluster run: module load scipy-stack/2026a\n"
              "Elsewhere: pip install -r analysis/requirements.txt")
 
 ROOT = Path(__file__).resolve().parents[1]
-CONDS = [("standard", "standing"), ("walkmode", "standing"), ("standard", "walking"), ("walkmode", "walking")]
-CODE = {("standard", "standing"): "STD-STAND", ("walkmode", "standing"): "WM-STAND",
-        ("standard", "walking"): "STD-WALK", ("walkmode", "walking"): "WM-WALK"}
+SCHEMA = "walkmode-session/2"  # must match CONFIG.schema in js/config.js and analysis/make_synthetic.py
+# The two conditions, both while walking (Standard first = the comparison baseline).
+CONDS = [("standard", "walking"), ("walkmode", "walking")]
+CODE = {("standard", "walking"): "STD-WALK", ("walkmode", "walking"): "WM-WALK"}
 IFACE_LABEL = {"standard": "Standard", "walkmode": "WalkMode"}
 MOB_LABEL = {"standing": "Standing", "walking": "Walking"}
 TASK_LABEL = {"grid": "App launcher", "list": "Contacts", "nav": "Settings"}
-TLX_KEYS = ["mental", "physical", "temporal", "performance", "effort", "frustration"]
 
 # Measures analysed (key, label, short label for macros, use log for inference)
 MEASURES = [
     ("time_s", "Completion time (s)", "Time", True),
     ("errors", "Selection errors / trial", "Errors", False),
     ("misses", "Missed taps / trial", "Misses", False),
-    ("tlx", "NASA-TLX (0-100)", "Tlx", False),
 ]
 
 # ---- chart styling (reference palette slots 1-2, validated; see README) ----
@@ -90,6 +86,9 @@ def load_sessions(data_dirs: list[Path], include_incomplete: bool) -> list[dict]
                 continue
             if not isinstance(s, dict) or not str(s.get("schema", "")).startswith("walkmode-session/"):
                 continue
+            if s["schema"] != SCHEMA:
+                print(f"  skip {f}: {s['schema']} is the old 4-condition design; this analysis reads {SCHEMA}", file=sys.stderr)
+                continue
             prev = seen.get(s["sessionId"])
             if prev is None or s.get("updatedAt", 0) > prev.get("updatedAt", 0):
                 s["_file"] = str(f)
@@ -97,8 +96,8 @@ def load_sessions(data_dirs: list[Path], include_incomplete: bool) -> list[dict]
     sessions = []
     for s in seen.values():
         n = len(s.get("blocks", []))
-        if n < 4 and not include_incomplete:
-            print(f"  exclude {s['participantId']} ({s['_file']}): {n}/4 blocks", file=sys.stderr)
+        if n < len(CONDS) and not include_incomplete:
+            print(f"  exclude {s['participantId']} ({s['_file']}): {n}/{len(CONDS)} blocks", file=sys.stderr)
             continue
         sessions.append(s)
     pids = [s["participantId"] for s in sessions]
@@ -116,14 +115,17 @@ def load_sessions(data_dirs: list[Path], include_incomplete: bool) -> list[dict]
 
 # =============================================================== tidy tables
 def tidy(sessions: list[dict]) -> dict[str, pd.DataFrame]:
-    trials, taps, tlx, blocks, prefs, parts = [], [], [], [], [], []
+    trials, taps, blocks, parts = [], [], [], []
     for s in sessions:
         pid = s["participantId"]
+        th = s.get("thresholds") or {}
         parts.append({"participant": pid, "synthetic": bool(s.get("synthetic")), "orderRow": s.get("orderRow"),
                       "order": " > ".join(s.get("order", [])), "sensor": (s.get("sensor") or {}).get("source"),
-                      "calibrated": bool(s.get("calibration")), "aborted_blocks": len(s.get("abortedBlocks", [])),
-                      **{f"demo_{k}": v for k, v in (s.get("demographics") or {}).items()},
-                      **{f"posture_{k}": v for k, v in (s.get("posture") or {}).items()},
+                      "aborted_blocks": len(s.get("abortedBlocks", [])),
+                      "walkThreshold": th.get("enterSigma"), "stopThreshold": th.get("exitSigma"),
+                      "holdOn": th.get("enterHoldSec"), "holdOff": th.get("exitHoldSec"),
+                      "durationMin": ((s["completedAt"] - s["createdAt"]) / 60000
+                                      if s.get("completedAt") and s.get("createdAt") else None),
                       "device": (s.get("device") or {}).get("userAgent", "")})
         for pos, b in enumerate(s.get("blocks", [])):
             c = b["condition"]
@@ -141,11 +143,11 @@ def tidy(sessions: list[dict]) -> dict[str, pd.DataFrame]:
                              "dx": tp.get("dx"), "dy": tp.get("dy"), "edgeDist": tp.get("edgeDist"),
                              "w": tp.get("intendedW"), "h": tp.get("intendedH"), "mode": tp.get("mode"),
                              "durMs": tp.get("durMs")})
-            if b.get("tlx"):
-                tlx.append({**key, **{k: b["tlx"].get(k) for k in TLX_KEYS}, "raw": b["tlx"].get("raw")})
             m = b.get("motion") or []
             dtl = b.get("detectorTimeline") or []
-            mtl = [e for e in (b.get("modeTimeline") or []) if not e.get("initial")]
+            # layout changes the detector caused (not the ones made when a block starts)
+            mtl = [e for e in (b.get("modeTimeline") or [])
+                   if not e.get("initial") and str(e.get("reason", "")).startswith("detector")]
             first_walk = next((e["t"] / 1000 for e in dtl if e.get("state") == "walking" and not e.get("initial")), None)
             walking_samples = [x for x in m if x.get("state") == "walking"]
             blocks.append({**key, "durationS": (b.get("durationMs") or 0) / 1000, "n_trials": len(b["trials"]),
@@ -155,15 +157,11 @@ def tidy(sessions: list[dict]) -> dict[str, pd.DataFrame]:
                            "firstWalkS": first_walk,
                            "anyWalkDetected": first_walk is not None,
                            "layoutSwitches": len(mtl),
+                           "deferMs": [e["deferredMs"] for e in mtl if e.get("deferredMs") is not None],
                            "cadenceHz": float(np.nanmedian([x["cadence"] for x in walking_samples if x.get("cadence")])) if walking_samples else np.nan,
                            "sigmaMedian": float(np.nanmedian([x["sigma"] for x in m if x.get("sigma") is not None])) if m else np.nan})
-        p = s.get("preference")
-        if p:
-            prefs.append({"participant": pid, "standing": p.get("standing"), "walking": p.get("walking"),
-                          "overall": p.get("overall"), **{f"likert_{k}": v for k, v in (p.get("likert") or {}).items()},
-                          "liked": p.get("liked", ""), "disliked": p.get("disliked", ""), "comments": p.get("comments", "")})
     return {k: pd.DataFrame(v) for k, v in
-            dict(trials=trials, taps=taps, tlx=tlx, blocks=blocks, prefs=prefs, participants=parts).items()}
+            dict(trials=trials, taps=taps, blocks=blocks, participants=parts).items()}
 
 
 def aggregate(T: dict[str, pd.DataFrame], by_task: bool = False) -> pd.DataFrame:
@@ -175,15 +173,12 @@ def aggregate(T: dict[str, pd.DataFrame], by_task: bool = False) -> pd.DataFrame
     agg = pd.concat([time, g["selectionErrors"].mean().rename("errors"), g["misses"].mean().rename("misses"),
                      g["timeout"].mean().rename("timeout_rate"), g["success"].mean().rename("success_rate"),
                      g.size().rename("n_trials")], axis=1).reset_index()
-    if not by_task and len(T["tlx"]):
-        agg = agg.merge(T["tlx"][["participant", "iface", "mobility", "raw"]].rename(columns={"raw": "tlx"}),
-                        on=["participant", "iface", "mobility"], how="left")
     return agg
 
 
 # =============================================================== statistics
 def cells(agg: pd.DataFrame, dv: str) -> pd.DataFrame:
-    """participant x 4 conditions (complete cases only)."""
+    """participant x 2 conditions (complete cases only)."""
     w = agg.pivot_table(index="participant", columns=["iface", "mobility"], values=dv)
     w = w.reindex(columns=pd.MultiIndex.from_tuples(CONDS))
     return w.dropna()
@@ -195,32 +190,38 @@ def fmt_p(p: float) -> str:
     return "<.001" if p < 0.001 else f"={p:.3f}".replace("0.", ".")
 
 
-def rm_anova_2x2(agg: pd.DataFrame, dv: str, log: bool) -> dict:
-    w = cells(agg, dv)
-    y = np.log(w) if log else w
-    n = len(y)
-    s_s, w_s = y[("standard", "standing")], y[("walkmode", "standing")]
-    s_w, w_w = y[("standard", "walking")], y[("walkmode", "walking")]
-    contrasts = {
-        "iface": ((w_s - s_s) + (w_w - s_w)) / 2,
-        "mobility": ((s_w - s_s) + (w_w - w_s)) / 2,
-        "interaction": (w_w - s_w) - (w_s - s_s),
-    }
-    out = {"n": n}
-    for name, c in contrasts.items():
-        c = np.asarray(c, float)
-        sd = c.std(ddof=1) if n > 1 else np.nan
-        if n < 2 or not np.isfinite(sd):
-            out[name] = dict(F=np.nan, df1=1, df2=n - 1, p=np.nan, eta_p2=np.nan)
-            continue
-        if sd == 0:
-            t = 0.0 if c.mean() == 0 else np.inf
-        else:
-            t = c.mean() / (sd / math.sqrt(n))
-        F = t * t
-        p = float(2 * stats.t.sf(abs(t), n - 1)) if np.isfinite(t) else 0.0
-        out[name] = dict(F=float(F), df1=1, df2=n - 1, p=p, eta_p2=float(F / (F + n - 1)) if np.isfinite(F) else 1.0)
-    return out
+def paired_t(a: np.ndarray, b: np.ndarray, log: bool) -> dict:
+    """Two-tailed paired t-test of WalkMode (b) against Standard (a), one value per participant.
+
+    For log measures (completion time) the test is on log(b) - log(a), and the difference and its
+    95% CI are reported as the ratio b/a. Otherwise the difference is b - a in the measure's units."""
+    a = np.asarray(a, float)
+    b = np.asarray(b, float)
+    n = len(a)
+    sd_ = lambda x: float(np.std(x, ddof=1)) if len(x) > 1 else np.nan
+    r = {"n": n, "df": n - 1, "log": log,
+         "mean_standard": float(np.mean(a)) if n else np.nan, "sd_standard": sd_(a),
+         "mean_walkmode": float(np.mean(b)) if n else np.nan, "sd_walkmode": sd_(b),
+         "diff_kind": "ratio" if log else "difference"}
+    if n < 2:
+        r.update(diff=np.nan, ci=[np.nan, np.nan], t=np.nan, p=np.nan, dz=np.nan)
+        return r
+    d = (np.log(b) - np.log(a)) if log else (b - a)
+    m, s = float(d.mean()), float(d.std(ddof=1))
+    if s == 0:  # every participant has the same difference (e.g. no errors at all in either condition)
+        t, p, lo, hi, dz = (0.0, 1.0, m, m, np.nan) if m == 0 else (math.copysign(math.inf, m), 0.0, m, m, np.nan)
+    else:
+        se = s / math.sqrt(n)
+        t = m / se
+        p = float(2 * stats.t.sf(abs(t), n - 1))
+        half = float(stats.t.ppf(0.975, n - 1) * se)
+        lo, hi, dz = m - half, m + half, m / s
+    if log:
+        r.update(diff=math.exp(m), ci=[math.exp(lo), math.exp(hi)])
+    else:
+        r.update(diff=m, ci=[lo, hi])
+    r.update(t=float(t), p=float(p), dz=float(dz))
+    return r
 
 
 def holm(ps: list[float]) -> list[float]:
@@ -236,59 +237,17 @@ def holm(ps: list[float]) -> list[float]:
     return adj
 
 
-def wilcoxon(x: np.ndarray, y: np.ndarray) -> tuple[float, float, float]:
-    d = np.asarray(y, float) - np.asarray(x, float)
-    nz = d[d != 0]
-    if len(nz) == 0:
-        return 0.0, 1.0, 0.0
-    res = stats.wilcoxon(x, y, zero_method="wilcox")
-    p = float(res.pvalue)
-    # r = Z / sqrt(N) with Z from the normal approximation of W (N = non-zero pairs)
-    n = len(nz)
-    mu, sd = n * (n + 1) / 4, math.sqrt(n * (n + 1) * (2 * n + 1) / 24)
-    z = abs(float(res.statistic) - mu) / sd * np.sign(np.median(nz))
-    return float(res.statistic), p, float(z / math.sqrt(n))
-
-
-def planned(agg: pd.DataFrame, dv: str, log: bool) -> dict:
-    w = cells(agg, dv)
+def ttests(agg: pd.DataFrame) -> dict:
+    """One paired t-test per measure, WalkMode vs Standard (both walking); Holm over the measures."""
     out = {}
-    for mob in ("walking", "standing"):
-        a = w[("standard", mob)].to_numpy(float)
-        b = w[("walkmode", mob)].to_numpy(float)
-        r = {"n": len(a), "mean_standard": float(np.mean(a)) if len(a) else np.nan,
-             "mean_walkmode": float(np.mean(b)) if len(b) else np.nan}
-        if log:
-            la, lb = np.log(a), np.log(b)
-            d = lb - la
-            t = stats.ttest_rel(lb, la)
-            r.update(test="paired t (log)", stat=float(t.statistic), df=len(a) - 1, p=float(t.pvalue),
-                     effect=float(d.mean() / d.std(ddof=1)) if d.std(ddof=1) > 0 else np.nan, effect_name="dz",
-                     ratio=float(np.exp(d.mean())))
-        else:
-            W, p, rr = wilcoxon(a, b)
-            r.update(test="Wilcoxon", stat=W, df=None, p=p, effect=rr, effect_name="r",
-                     diff=float(np.mean(b - a)))
-        out[mob] = r
-    adj = holm([out["walking"]["p"], out["standing"]["p"]])
-    out["walking"]["p_holm"], out["standing"]["p_holm"] = adj
+    for dv, label, short, log in MEASURES:
+        if dv not in agg or agg[dv].isna().all():
+            continue
+        w = cells(agg, dv)
+        out[dv] = paired_t(w[CONDS[0]].to_numpy(float), w[CONDS[1]].to_numpy(float), log)
+    for dv, p_adj in zip(out, holm([r["p"] for r in out.values()])):
+        out[dv]["p_holm"] = p_adj
     return out
-
-
-def tost_log(a: np.ndarray, b: np.ndarray, bound: float = 0.10) -> dict:
-    """Two one-sided paired t-tests on log(b/a) with equivalence bounds +-log(1+bound)."""
-    d = np.log(b) - np.log(a)
-    n = len(d)
-    if n < 3:
-        return {"p": np.nan, "equivalent": None, "bound": bound}
-    se = d.std(ddof=1) / math.sqrt(n)
-    lo, hi = -math.log(1 + bound), math.log(1 + bound)
-    p1 = stats.t.sf((d.mean() - lo) / se, n - 1)
-    p2 = stats.t.cdf((d.mean() - hi) / se, n - 1)
-    p = float(max(p1, p2))
-    ci = stats.t.interval(0.90, n - 1, loc=d.mean(), scale=se)
-    return {"p": p, "equivalent": bool(p < 0.05), "bound": bound,
-            "ratio": float(math.exp(d.mean())), "ratio_ci90": [float(math.exp(ci[0])), float(math.exp(ci[1]))]}
 
 
 def within_ci(agg: pd.DataFrame, dv: str, log: bool) -> pd.DataFrame:
@@ -310,88 +269,121 @@ def within_ci(agg: pd.DataFrame, dv: str, log: bool) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def preference_stats(prefs: pd.DataFrame) -> dict:
-    out = {}
-    for q in ("standing", "walking", "overall"):
-        if q not in prefs:
-            continue
-        v = prefs[q].value_counts()
-        k_wm, k_std, k_none = int(v.get("walkmode", 0)), int(v.get("standard", 0)), int(v.get("none", 0))
-        n = k_wm + k_std
-        p = float(stats.binomtest(k_wm, n, 0.5).pvalue) if n else np.nan
-        out[q] = {"walkmode": k_wm, "standard": k_std, "none": k_none, "binom_p": p}
-    lik = {c[len("likert_"):]: {"median": float(prefs[c].median()), "iqr": [float(prefs[c].quantile(.25)), float(prefs[c].quantile(.75))]}
-           for c in prefs.columns if c.startswith("likert_")}
-    out["likert"] = lik
-    return out
-
-
 def detector_stats(blocks: pd.DataFrame) -> dict:
     out = {}
     for (iface, mob), g in blocks.groupby(["iface", "mobility"]):
+        defer = [x for lst in g.deferMs for x in (lst or [])]
         out[CODE[(iface, mob)]] = {
             "detectWalkPct": float(100 * g.detectWalkFrac.mean()),
             "walkModePct": float(100 * g.walkModeFrac.mean()),
             "blocksWithWalkDetected": int(g.anyWalkDetected.sum()), "blocks": int(len(g)),
             "firstWalkS_median": float(g.firstWalkS.median()) if g.firstWalkS.notna().any() else None,
             "layoutSwitches_mean": float(g.layoutSwitches.mean()),
+            "deferMs_median": float(np.median(defer)) if defer else None,
             "cadence_spm": float(60 * g.cadenceHz.median()) if g.cadenceHz.notna().any() else None,
         }
+    walk = blocks[blocks.mobility == "walking"]
+    per_p = 100 * walk.groupby("participant").detectWalkFrac.mean()
+    wm_walk = blocks[(blocks.iface == "walkmode") & (blocks.mobility == "walking")]
+    defer = [x for lst in wm_walk.deferMs for x in (lst or [])]
+    out["summary"] = {
+        "walkingBlocks_detectWalkPct_mean": float(per_p.mean()) if len(per_p) else None,
+        "walkingBlocks_detectWalkPct_range": [float(per_p.min()), float(per_p.max())] if len(per_p) else None,
+        "walkingBlocks_firstWalkS_median": float(walk.firstWalkS.median()) if walk.firstWalkS.notna().any() else None,
+        "wmWalk_layoutSwitches_mean": float(wm_walk.layoutSwitches.mean()) if len(wm_walk) else None,
+        "wmWalk_deferMs_median": float(np.median(defer)) if defer else None,
+    }
+    return out
+
+
+def participant_stats(parts: pd.DataFrame) -> dict:
+    settings = sorted({(r.walkThreshold, r.stopThreshold, r.holdOn, r.holdOff) for r in parts.itertuples()
+                       if pd.notna(r.holdOn) and pd.notna(r.holdOff)})
+    first = parts.order.str.split(" > ").str[0]
+    return {"n": int(len(parts)),
+            "standardFirst": int((first == CODE[CONDS[0]]).sum()), "walkmodeFirst": int((first == CODE[CONDS[1]]).sum()),
+            "detectorSettings": [list(s) for s in settings],  # [walk threshold, stop threshold, turn-on s, turn-off s]
+            "devices": sorted(set(parts.device.fillna("")) - {""})}
+
+
+def data_stats(T: dict[str, pd.DataFrame]) -> dict:
+    tr = T["trials"]
+    n = int(len(tr))
+    return {"trials": n,
+            "timeouts": int(tr.timeout.sum()), "timeoutPct": float(100 * tr.timeout.mean()) if n else np.nan,
+            "skipped": int((tr.outcome == "skipped").sum()),
+            "restartedBlocks": int(T["participants"].aborted_blocks.sum()) if len(T["participants"]) else 0,
+            "sessionMin_mean": (float(T["participants"].durationMin.astype(float).mean())
+                                if len(T["participants"]) and T["participants"].durationMin.notna().any() else None)}
+
+
+def tap_accuracy(taps: pd.DataFrame) -> dict:
+    """Share of app-launcher taps that landed inside the intended target, per condition."""
+    t = taps[(taps.task == "grid") & taps.dx.notna() & taps.w.notna() & taps.h.notna()]
+    out = {}
+    for (iface, mob), g in t.groupby(["iface", "mobility"]):
+        inside = ((g.dx / g.w).abs() <= 0.5) & ((g.dy / g.h).abs() <= 0.5)
+        out[CODE[(iface, mob)]] = {"insidePct": float(100 * inside.mean()), "taps": int(len(g))}
+    return out
+
+
+def task_time_change(agg_task: pd.DataFrame) -> dict:
+    """Per task, while walking: WalkMode/Standard ratio of completion time, as a percentage change."""
+    out = {}
+    for task in TASK_LABEL:
+        a = agg_task[agg_task.task == task]
+        if a.empty:
+            continue
+        w = cells(a, "time_s")
+        if len(w) < 2:
+            continue
+        r = paired_t(w[CONDS[0]].to_numpy(float), w[CONDS[1]].to_numpy(float), log=True)
+        out[task] = {"ratio": r["diff"], "changePct": 100 * (r["diff"] - 1), "t": r["t"], "p": r["p"], "n": r["n"]}
     return out
 
 
 # =============================================================== figures
-def _dodge(i):
-    return (-0.06, 0.06)[i]
+XPOS = {"standard": 0, "walkmode": 1}
 
 
-def interaction_panel(ax, ci: pd.DataFrame, label: str, direct_labels: bool):
-    xs = {"standing": 0, "walking": 1}
-    ends = {}
-    for i, iface in enumerate(("standard", "walkmode")):
-        d = ci[ci.iface == iface].set_index("mobility").loc[["standing", "walking"]]
-        x = np.array([xs[m] for m in d.index]) + _dodge(i)
-        ax.plot(x, d["mean"], color=COLOR[iface], lw=2, marker="o", ms=5.5, mec="white", mew=1.2, zorder=3,
-                label=IFACE_LABEL[iface])
-        ax.vlines(x, d["lo"].clip(lower=0), d["hi"], color=COLOR[iface], lw=1.4, zorder=2)  # measures are >= 0
-        ends[iface] = (x[-1], float(d["mean"].iloc[-1]))
-    if direct_labels:
-        # label line ends; push the two labels apart vertically so they never collide
-        hi_iface = max(ends, key=lambda k: ends[k][1])
-        for iface, (x, y) in ends.items():
-            ax.annotate(IFACE_LABEL[iface], (x, y), xytext=(7, 5 if iface == hi_iface else -5), textcoords="offset points",
-                        va="center", fontsize=7.5, color=INK)
-    ax.set_xticks([0, 1], ["Standing", "Walking"])
-    ax.set_xlim(-0.35, 1.75 if direct_labels else 1.35)
+def paired_panel(ax, agg: pd.DataFrame, dv: str, log: bool, label: str):
+    """Standard vs WalkMode: a thin gray line per participant, and each condition's mean with its
+    within-subject 95% CI (geometric for log measures). The x-axis labels name the conditions."""
+    w = cells(agg, dv)
+    for _, row in w.iterrows():
+        ax.plot([0, 1], [row[CONDS[0]], row[CONDS[1]]], color=NEUTRAL, lw=0.8, alpha=0.8, zorder=1)
+    for r in within_ci(agg, dv, log).itertuples():
+        x = XPOS[r.iface]
+        if fin(r.lo) and fin(r.hi):
+            ax.vlines(x, max(r.lo, 0), r.hi, color=COLOR[r.iface], lw=2, zorder=3)  # measures are >= 0
+        ax.plot(x, r.mean, "o", color=COLOR[r.iface], ms=7, mec="white", mew=1.5, zorder=4)
+    ax.set_xticks([0, 1], [IFACE_LABEL[c[0]] for c in CONDS])
+    ax.set_xlim(-0.4, 1.4)
     ax.set_title(label, loc="left", color=INK)
-    lo = min(0, ax.get_ylim()[0])
-    ax.set_ylim(bottom=lo)
+    ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))
 
 
 def fig_main(agg, outdir):
-    fig, axes = plt.subplots(1, 4, figsize=(7.0, 2.1))
-    for k, (ax, (dv, label, _, log)) in enumerate(zip(axes, MEASURES)):
-        if dv not in agg or agg[dv].isna().all():
-            ax.set_visible(False)
-            continue
-        interaction_panel(ax, within_ci(agg, dv, log), label, direct_labels=(k == 0))
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.08), fontsize=8)
-    fig.tight_layout(w_pad=1.2)
+    meas = [m for m in MEASURES if m[0] in agg and agg[m[0]].notna().any()]
+    fig, axes = plt.subplots(1, len(meas), figsize=(7.0, 2.2), squeeze=False)
+    for ax, (dv, label, _, log) in zip(axes[0], meas):
+        paired_panel(ax, agg, dv, log, label)
+    fig.tight_layout(w_pad=1.5)
     save(fig, outdir, "fig_main")
 
 
 def fig_tasks(agg_task, outdir):
-    fig, axes = plt.subplots(2, 3, figsize=(7.0, 3.6))
+    fig, axes = plt.subplots(2, 3, figsize=(7.0, 3.8))
     for col, task in enumerate(("grid", "list", "nav")):
         a = agg_task[agg_task.task == task]
         for row, (dv, label, log) in enumerate([("time_s", "Completion time (s)", True), ("errors", "Selection errors / trial", False)]):
             ax = axes[row, col]
-            interaction_panel(ax, within_ci(a, dv, log), TASK_LABEL[task] if row == 0 else "", direct_labels=(row == 0 and col == 0))
+            if a.empty:
+                ax.set_visible(False)
+                continue
+            paired_panel(ax, a, dv, log, TASK_LABEL[task] if row == 0 else "")
             if col == 0:
                 ax.set_ylabel(label)
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.04), fontsize=8)
     fig.tight_layout(h_pad=1.2, w_pad=1.0)
     save(fig, outdir, "fig_tasks")
 
@@ -402,78 +394,22 @@ def fig_taps(taps, outdir):
         return
     t["nx"] = t.dx / t.w
     t["ny"] = t.dy / t.h
-    fig, axes = plt.subplots(2, 2, figsize=(3.4, 3.5), sharex=True, sharey=True)
-    for r, mob in enumerate(("standing", "walking")):
-        for c, iface in enumerate(("standard", "walkmode")):
-            ax = axes[r, c]
-            d = t[(t.mobility == mob) & (t.iface == iface)]
-            ax.add_patch(Rectangle((-0.5, -0.5), 1, 1, fill=False, ec=INK2, lw=0.8, ls="--", zorder=1))
-            ax.scatter(d.nx, d.ny, s=6, color=COLOR[iface], alpha=0.45, lw=0, zorder=2)
-            inside = ((d.nx.abs() <= 0.5) & (d.ny.abs() <= 0.5)).mean() if len(d) else np.nan
-            ax.set_title(f"{IFACE_LABEL[iface]} · {MOB_LABEL[mob]}", loc="left", fontsize=7.5)
-            ax.text(0.97, 0.04, f"{100 * inside:.0f}% inside", transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color=INK)
-            ax.set_xlim(-1.3, 1.3)
-            ax.set_ylim(-1.3, 1.3)
-            ax.set_aspect("equal")
-            ax.grid(True, axis="both")
-    for ax in axes[1]:
-        ax.set_xlabel("x offset (target widths)")
-    for ax in axes[:, 0]:
-        ax.set_ylabel("y offset (heights)")
+    fig, axes = plt.subplots(1, 2, figsize=(3.4, 1.95), sharex=True, sharey=True)
+    for ax, (iface, mob) in zip(axes, CONDS):
+        d = t[(t.mobility == mob) & (t.iface == iface)]
+        ax.add_patch(Rectangle((-0.5, -0.5), 1, 1, fill=False, ec=INK2, lw=0.8, ls="--", zorder=1))
+        ax.scatter(d.nx, d.ny, s=6, color=COLOR[iface], alpha=0.45, lw=0, zorder=2)
+        inside = ((d.nx.abs() <= 0.5) & (d.ny.abs() <= 0.5)).mean() if len(d) else np.nan
+        ax.set_title(IFACE_LABEL[iface], loc="left", fontsize=7.5)
+        ax.text(0.97, 0.04, f"{100 * inside:.0f}% inside", transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color=INK)
+        ax.set_xlim(-1.3, 1.3)
+        ax.set_ylim(-1.3, 1.3)
+        ax.set_aspect("equal")
+        ax.grid(True, axis="both")
+        ax.set_xlabel("x offset (widths)")
+    axes[0].set_ylabel("y offset (heights)")
     fig.tight_layout()
     save(fig, outdir, "fig_taps")
-
-
-def fig_tlx(tlx, outdir):
-    if tlx.empty:
-        return
-    fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.0), sharey=True)
-    keys = TLX_KEYS
-    x = np.arange(len(keys))
-    bw = 0.38
-    for ax, mob in zip(axes, ("standing", "walking")):
-        for i, iface in enumerate(("standard", "walkmode")):
-            d = tlx[(tlx.mobility == mob) & (tlx.iface == iface)]
-            m = d[keys].mean()
-            se = d[keys].std(ddof=1) / math.sqrt(max(len(d), 1))
-            pos = x + (i - 0.5) * (bw + 0.02)
-            ax.bar(pos, m, width=bw, color=COLOR[iface], label=IFACE_LABEL[iface], zorder=2)
-            ax.errorbar(pos, m, yerr=1.96 * se, fmt="none", ecolor=INK2, elinewidth=0.8, capsize=0, zorder=3)
-        ax.set_xticks(x, ["Mental", "Physical", "Temporal", "Perform.", "Effort", "Frustr."], fontsize=7)
-        ax.set_title(MOB_LABEL[mob], loc="left")
-        ax.set_ylim(0, 100)
-    axes[0].set_ylabel("Rating (0–100)")
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=2, bbox_to_anchor=(0.5, 1.1), fontsize=8)
-    fig.tight_layout()
-    save(fig, outdir, "fig_tlx")
-
-
-def fig_pref(pstats, outdir):
-    qs = [q for q in ("standing", "walking", "overall") if q in pstats]
-    if not qs:
-        return
-    fig, ax = plt.subplots(figsize=(3.4, 1.5))
-    segs = [("walkmode", "WalkMode", COLOR["walkmode"]), ("standard", "Standard", COLOR["standard"]), ("none", "No preference", NEUTRAL)]
-    for yi, q in enumerate(qs):
-        left = 0
-        for key, lab, col in segs:
-            v = pstats[q][key]
-            if v:
-                ax.barh(yi, v, left=left, color=col, height=0.62, edgecolor="white", linewidth=2, label=lab if yi == 0 else None)
-                ax.text(left + v / 2, yi, str(v), ha="center", va="center", fontsize=7.5,
-                        color="white" if key != "none" else INK)
-            left += v
-    ax.set_yticks(range(len(qs)), [f"While {q}" if q != "overall" else "Overall" for q in qs])
-    ax.invert_yaxis()
-    ax.set_xlabel("Participants")
-    ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
-    ax.grid(False)
-    ax.spines["left"].set_visible(False)
-    ax.tick_params(axis="y", length=0)
-    ax.legend(loc="lower center", bbox_to_anchor=(0.4, 1.0), ncol=3, fontsize=7, handlelength=1)
-    fig.tight_layout()
-    save(fig, outdir, "fig_pref")
 
 
 def save(fig, outdir: Path, name: str):
@@ -487,142 +423,170 @@ def tex_escape(s: str) -> str:
     return s.replace("&", r"\&").replace("%", r"\%").replace("_", r"\_").replace("#", r"\#")
 
 
-def stat_str(e: dict) -> str:
-    if not np.isfinite(e.get("F", np.nan)):
+def fin(x) -> bool:
+    return x is not None and np.isfinite(x)
+
+
+def num(x, nd: int = 2) -> str:
+    if not fin(x):
         return "--"
-    return f"$F({e['df1']},{e['df2']})={e['F']:.2f}$, $p{fmt_p(e['p'])}$, $\\eta_p^2={e['eta_p2']:.2f}$"
+    return f"{0.0 if abs(x) < 0.5 * 10 ** -nd else x:.{nd}f}"  # no "-0.00"
+
+
+def tx(cell: str) -> str:
+    """A table cell for LaTeX text mode: real minus signs."""
+    return cell if cell == "--" else cell.replace("-", "$-$")
+
+
+def p_plain(p) -> str:
+    """.034 / <.001 (no '=' sign), for tables and the summary."""
+    return fmt_p(p).lstrip("=") if fin(p) else "--"
+
+
+def t_str(t) -> str:
+    if t is None or np.isnan(t):
+        return "--"
+    return f"{t:.2f}" if np.isfinite(t) else ("+inf" if t > 0 else "-inf")
+
+
+def nd_for(dv: str) -> int:
+    return 2
 
 
 def cmp_str(r: dict) -> str:
-    if not np.isfinite(r.get("p", np.nan)):
+    """In-text result, e.g. $t(11)=-3.32$, $p_{\\mathrm{Holm}}=.014$, $d_z=-0.96$."""
+    if not fin(r.get("p")):
         return "--"
-    if r["test"].startswith("paired t"):
-        return f"$t({r['df']})={r['stat']:.2f}$, $p_{{Holm}}{fmt_p(r['p_holm'])}$, $d_z={r['effect']:.2f}$"
-    return f"$W={r['stat']:g}$, $p_{{Holm}}{fmt_p(r['p_holm'])}$, $r={r['effect']:.2f}$"
+    return (f"$t({r['df']})={t_str(r['t'])}$, $p_{{\\mathrm{{Holm}}}}{fmt_p(r['p_holm'])}$, "
+            f"$d_z={num(r['dz'])}$")
+
+
+def diff_str(r: dict, nd: int) -> str:
+    return f"{num(r['diff'], nd)} [{num(r['ci'][0], nd)}, {num(r['ci'][1], nd)}]"
+
+
+def msd(m, s, nd: int) -> str:
+    return f"{num(m, nd)} ({num(s, nd)})"
+
+
+def json_safe(x):
+    """NaN/inf → null and numpy scalars → Python, so stats.json is valid JSON (e.g. SDs with one participant)."""
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    if isinstance(x, np.integer):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        return float(x) if math.isfinite(x) else None
+    return x
 
 
 def write_outputs(res: dict, synthetic: bool, n: int, adir: Path, rdir: Path):
     adir.mkdir(parents=True, exist_ok=True)
     rdir.mkdir(parents=True, exist_ok=True)
-    (adir / "stats.json").write_text(json.dumps(res, indent=2, default=float))
+    (adir / "stats.json").write_text(json.dumps(json_safe(res), indent=2, default=float, allow_nan=False))
+    tt = res["ttest"]
+    rows = [(dv, label, short, tt[dv], nd_for(dv)) for dv, label, short, log in MEASURES if dv in tt]
 
-    # ---------- numbers.tex (macros used in the report) ----------
+    # ---------- numbers.tex (macros; names keep the "Walk" suffix of the earlier report text) ----------
     L = ["% Generated by analysis/analyze.py — do not edit by hand.",
          f"\\newcommand{{\\DataSource}}{{{'SYNTHETIC' if synthetic else 'study data'}}}",
          f"\\newcommand{{\\IsSynthetic}}{{{1 if synthetic else 0}}}",
          f"\\newcommand{{\\NP}}{{{n}}}"]
-    for dv, label, short, log in MEASURES:
-        if dv not in res["anova"]:
-            continue
-        a = res["anova"][dv]
-        L += [f"\\newcommand{{\\Stat{short}Iface}}{{{stat_str(a['iface'])}}}",
-              f"\\newcommand{{\\Stat{short}Mob}}{{{stat_str(a['mobility'])}}}",
-              f"\\newcommand{{\\Stat{short}Inter}}{{{stat_str(a['interaction'])}}}",
-              f"\\newcommand{{\\Cmp{short}Walk}}{{{cmp_str(res['planned'][dv]['walking'])}}}",
-              f"\\newcommand{{\\Cmp{short}Stand}}{{{cmp_str(res['planned'][dv]['standing'])}}}"]
-        for row in res["ci"][dv]:
-            nm = ("Std" if row["iface"] == "standard" else "Wm") + ("Walk" if row["mobility"] == "walking" else "Stand")
-            L.append(f"\\newcommand{{\\Mean{short}{nm}}}{{{row['mean']:.2f}}}")
-    pw = res["planned"].get("time_s", {}).get("walking", {})
-    if "ratio" in pw:
-        L.append(f"\\newcommand{{\\TimeRatioWalk}}{{{100 * (1 - pw['ratio']):.0f}}}")
-    t = res.get("tost_standing_time", {})
-    if t.get("ratio") is not None:
-        L.append(f"\\newcommand{{\\TostStand}}{{ratio $={t['ratio']:.2f}$, 90\\% CI [{t['ratio_ci90'][0]:.2f}, {t['ratio_ci90'][1]:.2f}], $p{fmt_p(t['p'])}$}}")
-    for q, v in res["preference"].items():
-        if q == "likert":
-            continue
-        qn = q.capitalize()
-        L.append(f"\\newcommand{{\\Pref{qn}}}{{{v['walkmode']} WalkMode, {v['standard']} Standard, {v['none']} no preference (binomial $p{fmt_p(v['binom_p'])}$)}}")
-    d = res["detector"]
-    if "WM-WALK" in d:
-        L.append(f"\\newcommand{{\\DetWalkPct}}{{{(d['WM-WALK']['detectWalkPct'] + d.get('STD-WALK', d['WM-WALK'])['detectWalkPct']) / 2:.0f}}}")
-        lat = [d[c]["firstWalkS_median"] for c in ("STD-WALK", "WM-WALK") if d.get(c, {}).get("firstWalkS_median") is not None]
-        if lat:
-            L.append(f"\\newcommand{{\\DetLatency}}{{{np.mean(lat):.1f}}}")
-    if "WM-STAND" in d:
-        fp = d["WM-STAND"]["blocksWithWalkDetected"] + d.get("STD-STAND", {}).get("blocksWithWalkDetected", 0)
-        nb = d["WM-STAND"]["blocks"] + d.get("STD-STAND", {}).get("blocks", 0)
-        L.append(f"\\newcommand{{\\DetFalsePos}}{{{fp} of {nb}}}")
+    for dv, label, short, r, k in rows:
+        L += [f"\\newcommand{{\\Mean{short}StdWalk}}{{{num(r['mean_standard'], k)}}}",
+              f"\\newcommand{{\\Mean{short}WmWalk}}{{{num(r['mean_walkmode'], k)}}}",
+              f"\\newcommand{{\\SD{short}StdWalk}}{{{num(r['sd_standard'], k)}}}",
+              f"\\newcommand{{\\SD{short}WmWalk}}{{{num(r['sd_walkmode'], k)}}}",
+              f"\\newcommand{{\\Diff{short}Walk}}{{{tx(diff_str(r, k))}}}",
+              f"\\newcommand{{\\Cmp{short}Walk}}{{{cmp_str(r)}}}"]
+    ds = res["detector"].get("summary", {})
+    if ds.get("walkingBlocks_detectWalkPct_mean") is not None:
+        L.append(f"\\newcommand{{\\DetWalkPct}}{{{ds['walkingBlocks_detectWalkPct_mean']:.0f}}}")
+    if ds.get("walkingBlocks_firstWalkS_median") is not None:
+        L.append(f"\\newcommand{{\\DetLatency}}{{{ds['walkingBlocks_firstWalkS_median']:.1f}}}")
     (rdir / "numbers.tex").write_text("\n".join(L) + "\n")
 
     # ---------- tables.tex ----------
-    head = " & ".join(f"{IFACE_LABEL[i]}\\,/\\,{MOB_LABEL[m]}" for i, m in CONDS)
     T = ["% Generated by analysis/analyze.py — do not edit by hand.",
          "\\newcommand{\\DescriptivesTable}{%",
-         "\\begin{tabular}{@{}lrrrr@{}}", "\\toprule",
-         f"Measure & {head} \\\\", "\\midrule"]
-    for dv, label, short, log in MEASURES:
-        if dv not in res["ci"]:
-            continue
-        cells_ = []
-        for row in res["ci"][dv]:
-            cells_.append(f"{row['mean']:.2f} ({row['sd']:.2f})")
-        T.append(f"{tex_escape(label)} & " + " & ".join(cells_) + " \\\\")
-    T += ["\\bottomrule", "\\end{tabular}}", "",
-          "\\newcommand{\\AnovaTable}{%", "\\begin{tabular}{@{}lccc@{}}", "\\toprule",
-          "Measure & Interface & Mobility & Interface $\\times$ Mobility \\\\", "\\midrule"]
-    for dv, label, short, log in MEASURES:
-        if dv not in res["anova"]:
-            continue
-        a = res["anova"][dv]
-        cell = lambda e: (f"{e['F']:.2f}, $p{fmt_p(e['p'])}$, {e['eta_p2']:.2f}" if np.isfinite(e['F']) else "--")
-        T.append(f"{tex_escape(label)} & {cell(a['iface'])} & {cell(a['mobility'])} & {cell(a['interaction'])} \\\\")
-    T += ["\\bottomrule", "\\end{tabular}}", "",
-          "\\newcommand{\\PlannedTable}{%", "\\begin{tabular}{@{}lll@{}}", "\\toprule",
-          "Measure & Walking: WalkMode vs Standard & Standing: WalkMode vs Standard \\\\", "\\midrule"]
-    for dv, label, short, log in MEASURES:
-        if dv not in res["planned"]:
-            continue
-        p = res["planned"][dv]
-        T.append(f"{tex_escape(label)} & {cmp_str(p['walking'])} & {cmp_str(p['standing'])} \\\\")
+         "\\begin{tabular}{@{}lrr@{}}", "\\toprule",
+         "Measure & Standard & WalkMode \\\\", "\\midrule"]
+    for dv, label, short, r, k in rows:
+        T.append(f"{tex_escape(label)} & {tx(msd(r['mean_standard'], r['sd_standard'], k))} & "
+                 f"{tx(msd(r['mean_walkmode'], r['sd_walkmode'], k))} \\\\")
+    T += ["\\bottomrule", "\\end{tabular}}", ""]
+    T += ["\\newcommand{\\TTestTable}{%", "\\begin{tabular}{@{}lcccccc@{}}", "\\toprule",
+          "Measure & Standard & WalkMode & Difference [95\\% CI] & $t(\\mathrm{df})$ & "
+          "$p_{\\mathrm{Holm}}$ & $d_z$ \\\\", "\\midrule"]
+    for dv, label, short, r, k in rows:
+        T.append(f"{tex_escape(label)} & {tx(msd(r['mean_standard'], r['sd_standard'], k))} & "
+                 f"{tx(msd(r['mean_walkmode'], r['sd_walkmode'], k))} & {tx(diff_str(r, k))} & "
+                 f"{tx(t_str(r['t']))} & {p_plain(r['p_holm'])} & {tx(num(r['dz']))} \\\\")
+    T += ["\\bottomrule", "\\end{tabular}}", ""]
+    T += ["\\newcommand{\\PlannedTable}{%", "\\begin{tabular}{@{}ll@{}}", "\\toprule",
+          "Measure & WalkMode vs Standard (both walking) \\\\", "\\midrule"]
+    for dv, label, short, r, k in rows:
+        T.append(f"{tex_escape(label)} & {cmp_str(r)} \\\\")
     T += ["\\bottomrule", "\\end{tabular}}"]
     (rdir / "tables.tex").write_text("\n".join(T) + "\n")
 
-    # ---------- summary.md ----------
+    # ---------- summary.md: every number for the report's results section ----------
     M = []
     if synthetic:
         M += ["> **SYNTHETIC DATA — pipeline test only. These numbers are not results.**", ""]
-    M += [f"# WalkMode analysis summary", "", f"Participants: **{n}**", ""]
-    M += ["## Means per condition (within-subject 95% CI)", "",
-          "| Measure | " + " | ".join(f"{IFACE_LABEL[i]} / {MOB_LABEL[m]}" for i, m in CONDS) + " |",
-          "|---|" + "---|" * 4]
-    for dv, label, short, log in MEASURES:
-        if dv in res["ci"]:
-            M.append(f"| {label} | " + " | ".join(f"{r['mean']:.2f} [{r['lo']:.2f}, {r['hi']:.2f}]" for r in res["ci"][dv]) + " |")
-    M += ["", "Completion time is the geometric mean of successful trials.", "",
-          "## 2×2 repeated-measures ANOVA", "", "| Measure | Interface | Mobility | Interaction |", "|---|---|---|---|"]
-    for dv, label, short, log in MEASURES:
-        if dv in res["anova"]:
-            a = res["anova"][dv]
-            c = lambda e: f"F(1,{e['df2']})={e['F']:.2f}, p{fmt_p(e['p'])}, ηp²={e['eta_p2']:.2f}" if np.isfinite(e['F']) else "–"
-            M.append(f"| {label} | {c(a['iface'])} | {c(a['mobility'])} | {c(a['interaction'])} |")
-    M += ["", "## Planned comparisons: WalkMode vs Standard (Holm-corrected per measure)", "",
-          "| Measure | Walking | Standing |", "|---|---|---|"]
-    for dv, label, short, log in MEASURES:
-        if dv in res["planned"]:
-            p = res["planned"][dv]
-            c = lambda r: f"{r['test']}: stat={r['stat']:.2f}, p_holm{fmt_p(r['p_holm'])}, {r['effect_name']}={r['effect']:.2f}" if np.isfinite(r.get('p', np.nan)) else "–"
-            M.append(f"| {label} | {c(p['walking'])} | {c(p['standing'])} |")
-    t = res.get("tost_standing_time", {})
-    if t.get("ratio") is not None:
-        M += ["", f"Standing time equivalence (TOST, ±{int(100 * t['bound'])}%): WalkMode/Standard ratio {t['ratio']:.3f}, "
-                  f"90% CI [{t['ratio_ci90'][0]:.3f}, {t['ratio_ci90'][1]:.3f}], p{fmt_p(t['p'])} → "
-                  f"{'equivalent' if t['equivalent'] else 'not shown equivalent'}"]
-    M += ["", "## Walking detector", "", "| Condition | % time walking detected | % time in walking layout | blocks with any detection | median onset (s) | layout switches / block | cadence (steps/min) |",
+    M += ["# WalkMode analysis summary", "",
+          "Design: two conditions within subjects, both while walking: Standard vs WalkMode, order counterbalanced "
+          "(odd participant numbers Standard first, even WalkMode first). One two-tailed paired t-test per measure, "
+          "Holm-corrected over the three measures.", ""]
+    P = res.get("participants", {})
+    D = res.get("data", {})
+    M += ["## Participants and data", "", f"- Participants (complete sessions): **{n}**"]
+    if P:
+        M += [f"- Order: {P['standardFirst']} Standard first, {P['walkmodeFirst']} WalkMode first",
+              f"- Detector settings used [walk threshold, stop threshold, turn-on s, turn-off s]: {P['detectorSettings'] or 'not recorded'}",
+              f"- Devices (user agents): {len(P['devices'])} distinct"] + [f"  - `{u}`" for u in P["devices"]]
+    if D:
+        M += [f"- Measured trials: {D['trials']}; timeouts {D['timeouts']} ({num(D['timeoutPct'], 1)}%); "
+              f"skipped {D['skipped']}; restarted blocks {D['restartedBlocks']}",
+              f"- Session length (Start to the end of block 2): {num(D.get('sessionMin_mean'), 0)} min on average"]
+    M += ["", "## Detector behaviour during the study", ""]
+    if ds:
+        rng = ds.get("walkingBlocks_detectWalkPct_range")
+        M += [f"- Share of block time labelled walking: {num(ds.get('walkingBlocks_detectWalkPct_mean'), 0)}% "
+              f"(participant range {num(rng[0], 0) if rng else '--'}–{num(rng[1], 0) if rng else '--'}%)",
+              f"- Median time from block start to first walking detection: {num(ds.get('walkingBlocks_firstWalkS_median'), 1)} s",
+              f"- WalkMode blocks: detector-driven layout switches per block {num(ds.get('wmWalk_layoutSwitches_mean'), 1)}; "
+              f"median touch-idle deferral {num(ds.get('wmWalk_deferMs_median'), 0)} ms",
+              "- In Standard blocks the detector runs and is logged, but the layout never changes."]
+    M += ["", "| Condition | % time walking detected | % time in walking layout | blocks with any detection | median onset (s) | layout switches / block | cadence (steps/min) |",
           "|---|---|---|---|---|---|---|"]
     for code, v in res["detector"].items():
+        if code == "summary":
+            continue
         M.append(f"| {code} | {v['detectWalkPct']:.0f} | {v['walkModePct']:.0f} | {v['blocksWithWalkDetected']}/{v['blocks']} | "
-                 f"{format(v['firstWalkS_median'], '.1f') if v['firstWalkS_median'] is not None else '–'} | {v['layoutSwitches_mean']:.2f} | "
+                 f"{num(v['firstWalkS_median'], 1)} | {v['layoutSwitches_mean']:.2f} | "
                  f"{round(v['cadence_spm']) if v['cadence_spm'] else '–'} |")
-    M += ["", "## Preferences", "", "| Question | WalkMode | Standard | No preference | binomial p |", "|---|---|---|---|---|"]
-    for q, v in res["preference"].items():
-        if q != "likert":
-            M.append(f"| {q} | {v['walkmode']} | {v['standard']} | {v['none']} | {fmt_p(v['binom_p']).lstrip('=')} |")
-    if res["preference"].get("likert"):
-        M += ["", "| Likert item (1–7) | median | IQR |", "|---|---|---|"]
-        for k, v in res["preference"]["likert"].items():
-            M.append(f"| {k} | {v['median']:.1f} | {v['iqr'][0]:.1f}–{v['iqr'][1]:.1f} |")
+    M += ["", "## Paired t-tests: WalkMode vs Standard (both walking)", "",
+          "M (SD) are means and SDs across participants. Completion time per participant is the geometric mean of successful "
+          "trials (s); its difference is the ratio WalkMode/Standard from the test on log time. Other differences are WalkMode − Standard.", "",
+          "| Measure | Standard M (SD) | WalkMode M (SD) | Difference [95% CI] | t(df) | p (Holm) | p (uncorrected) | d_z |",
+          "|---|---|---|---|---|---|---|---|"]
+    for dv, label, short, r, k in rows:
+        M.append(f"| {label} | {msd(r['mean_standard'], r['sd_standard'], k)} | {msd(r['mean_walkmode'], r['sd_walkmode'], k)} | "
+                 f"{diff_str(r, k)} | t({r['df']}) = {t_str(r['t'])} | {p_plain(r['p_holm'])} | {p_plain(r['p'])} | {num(r['dz'])} |")
+    acc = res.get("tap_accuracy", {})
+    M += ["", "## Errors and missed taps", ""]
+    if acc:
+        M.append("- App-launcher taps inside the intended target: " +
+                 "; ".join(f"{c} {v['insidePct']:.0f}% of {v['taps']}" for c, v in acc.items()))
+    tc = res.get("task_time_walking", {})
+    M += ["", "## Completion time by task", ""]
+    if tc:
+        M.append("- WalkMode vs Standard completion time by task: " +
+                 "; ".join(f"{TASK_LABEL[t]} {v['changePct']:+.0f}% (ratio {v['ratio']:.2f}, t({v['n'] - 1}) = {t_str(v['t'])}, "
+                           f"p {p_plain(v['p'])} uncorrected)" for t, v in tc.items()))
     (adir / "summary.md").write_text("\n".join(M) + "\n")
 
 
@@ -632,7 +596,7 @@ def main():
     ap.add_argument("--data", type=Path, nargs="+", default=[ROOT / "data"], help="folders or files of exported session JSON")
     ap.add_argument("--out", type=Path, default=ROOT / "analysis" / "output")
     ap.add_argument("--report-dir", type=Path, default=ROOT / "report" / "generated")
-    ap.add_argument("--include-incomplete", action="store_true", help="keep sessions with fewer than 4 blocks (descriptives only)")
+    ap.add_argument("--include-incomplete", action="store_true", help="keep sessions with fewer than 2 blocks (descriptives only)")
     ap.add_argument("--allow-mixed", action="store_true", help="allow synthetic and real sessions together")
     args = ap.parse_args()
 
@@ -657,26 +621,23 @@ def main():
     agg.to_csv(args.out / "agg.csv", index=False)
     agg_task.to_csv(args.out / "agg_by_task.csv", index=False)
 
-    res = {"synthetic": synthetic, "n": int(agg.participant.nunique()), "anova": {}, "planned": {}, "ci": {}}
+    res = {"synthetic": synthetic, "n": int(agg.participant.nunique()),
+           "design": "Standard vs WalkMode, both while walking; paired t-tests, Holm over measures",
+           "ttest": ttests(agg), "ci": {}}
     for dv, label, short, log in MEASURES:
-        if dv not in agg or agg[dv].isna().all():
-            continue
-        res["anova"][dv] = rm_anova_2x2(agg, dv, log)
-        res["planned"][dv] = planned(agg, dv, log)
-        res["ci"][dv] = within_ci(agg, dv, log).to_dict("records")
-    w = cells(agg, "time_s")
-    if len(w) >= 3:
-        res["tost_standing_time"] = tost_log(w[("standard", "standing")].to_numpy(), w[("walkmode", "standing")].to_numpy())
+        if dv in res["ttest"]:
+            res["ci"][dv] = within_ci(agg, dv, log).to_dict("records")
     res["by_task"] = {task: {dv: within_ci(agg_task[agg_task.task == task], dv, dv == "time_s").to_dict("records")
                              for dv in ("time_s", "errors", "misses")} for task in TASK_LABEL if (agg_task.task == task).any()}
+    res["participants"] = participant_stats(T["participants"])
+    res["data"] = data_stats(T)
     res["detector"] = detector_stats(T["blocks"])
-    res["preference"] = preference_stats(T["prefs"]) if len(T["prefs"]) else {}
+    res["tap_accuracy"] = tap_accuracy(T["taps"]) if len(T["taps"]) else {}
+    res["task_time_walking"] = task_time_change(agg_task)
 
     fig_main(agg, args.report_dir)
     fig_tasks(agg_task, args.report_dir)
     fig_taps(T["taps"], args.report_dir)
-    fig_tlx(T["tlx"], args.report_dir)
-    fig_pref(res["preference"], args.report_dir)
     write_outputs(res, synthetic, res["n"], args.out, args.report_dir)
 
     print(f"wrote tables to {args.out}/ and figures + LaTeX to {args.report_dir}/")

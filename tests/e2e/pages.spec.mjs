@@ -153,16 +153,16 @@ test('Home, Demo, Sensor monitor and Sessions pages', async ({ page }, testInfo)
     await link(/^Sessions & export/).tap();
     await expect(page.getByText('No sessions yet.')).toBeVisible();
 
-    // start a session and leave it at the sensor screen
+    // start a session (no questions: the ID is assigned) and leave it at the first block's intro
     await H.tapEl(page, page.locator('.appbar-title'));
     await link(/^New study session/).tap();
-    await expect(page.locator('.card input.input').first()).toHaveValue('P01');
-    await btn('Continue').tap();
-    await expect(page.getByRole('heading', { name: 'Motion sensors' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Participant P01' })).toBeVisible();
+    await btn('Start').tap();
+    await expect(page.getByRole('heading', { name: 'Walk the route' })).toBeVisible();
     await page.goBack(); // the header title is disabled during a study; the browser back button leaves it
     await expect(page.getByRole('heading', { name: 'WalkMode', exact: true })).toBeVisible();
     await expect(link(/^Resume P01/)).toBeVisible();
-    await expect(link(/^Resume P01/)).toContainText('0/4 blocks done');
+    await expect(link(/^Resume P01/)).toContainText('0/2 blocks done');
 
     await link(/^Sessions & export/).tap();
     const card = page.locator('.card', { hasText: 'P01 · in-progress' });
@@ -173,7 +173,7 @@ test('Home, Demo, Sensor monitor and Sessions pages', async ({ page }, testInfo)
     expect(saved).toMatchObject({ participantId: 'P01', status: 'in-progress', blocks: [] });
 
     await card.getByRole('link', { name: 'Resume' }).tap();
-    await expect(page.getByRole('heading', { name: 'Motion sensors' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Walk the route' })).toBeVisible();
     await page.goBack();
     await expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible();
 

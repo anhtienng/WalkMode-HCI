@@ -20,12 +20,7 @@ function toCSV(rows, cols) {
   return [cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\n') + '\n';
 }
 
-function allBlocks(s) {
-  const out = [];
-  if (s.practice) out.push(s.practice);
-  out.push(...(s.blocks || []));
-  return out;
-}
+const allBlocks = (s) => s.blocks || [];
 
 export function trialsCSV(s) {
   const rows = [];
@@ -33,7 +28,7 @@ export function trialsCSV(s) {
     for (const t of b.trials) {
       rows.push({
         participant: s.participantId, session: s.sessionId,
-        block: b.index, practice: b.practice, condition: b.condition?.code ?? 'PRACTICE',
+        block: b.index, condition: b.condition?.code ?? '',
         iface: b.condition?.iface ?? '', mobility: b.condition?.mobility ?? '',
         seq: t.seq, trial: t.trial, task: t.task, target: t.target,
         outcome: t.outcome, success: t.success, timeout: t.timeout, durationMs: t.durationMs, firstTapMs: t.firstTapMs,
@@ -53,7 +48,7 @@ export function tapsCSV(s) {
   const rows = [];
   for (const b of allBlocks(s)) {
     for (const t of b.taps) {
-      rows.push({ participant: s.participantId, condition: b.condition?.code ?? 'PRACTICE', ...t });
+      rows.push({ participant: s.participantId, condition: b.condition?.code ?? '', ...t });
     }
   }
   const cols = Object.keys(rows[0] || { participant: 0 });

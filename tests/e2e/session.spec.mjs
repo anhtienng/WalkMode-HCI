@@ -1,8 +1,10 @@
-// Full study session as participant P99, driven with real touch input:
-//   setup → simulated sensor → calibration → practice → 4 blocks (+ NASA-TLX) → survey → export,
-// with deliberate wrong taps, gap/label taps, a list scroll, a held finger during a layout change,
-// a block restart, a reload in the middle of a block and a reload during a TLX.
-// The exported JSON is then checked against what was actually done and run through analyze.py.
+// Full study session, driven with real touch input:
+//   Start (participant ID assigned automatically) → block 1 → break → block 2 → export,
+// both blocks while walking (simulated sensor), Standard and WalkMode in counterbalanced order.
+// It includes deliberate wrong taps, gap/label taps, a list scroll, a held finger during a layout
+// change, a block restart, a skipped trial, a reload in the middle of a block and a reload on the
+// break screen. The exported JSON is then checked against what was actually done and run through
+// analyze.py.
 
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
@@ -10,32 +12,28 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as H from './helpers.mjs';
+import { CONFIG } from '../../js/config.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const PID = 'P99';
-// P99 → Latin-square row index 2 (participant number 99 → (99 − 1) mod 4 = 2).
-const ORDER = ['WM-STAND', 'WM-WALK', 'STD-WALK', 'STD-STAND'];
-const COND_TEXT = {
-  'STD-STAND': ['Standard', 'Standing'], 'STD-WALK': ['Standard', 'Walking'],
-  'WM-STAND': ['WalkMode', 'Standing'], 'WM-WALK': ['WalkMode', 'Walking'],
-};
-const TRIALS = { grid: 10, list: 6, nav: 5 };
-const PRACTICE = { grid: 2, list: 1, nav: 1 };
+// A fresh browser has no sessions, so the app assigns P01 → odd participant → Standard first.
+const PID = 'P01';
+const ORDER = ['STD-WALK', 'WM-WALK'];
+const COND_TEXT = { 'STD-WALK': ['Standard', 'Walking'], 'WM-WALK': ['WalkMode', 'Walking'] };
+const TRIALS = CONFIG.trials; // 4 per task
 const TASKS = ['grid', 'list', 'nav'];
-const tlxValues = (block) => [20, 35, 50, 65, 80, 90].map((v) => Math.min(95, v + 5 * block));
+const PER_BLOCK = TASKS.reduce((n, t) => n + TRIALS[t], 0);
 // Write the report figures only when asked (npm run screenshots), and only from the iPhone 14 WebKit run.
 const SAVE_REPORT_SHOTS = process.env.E2E_SAVE_SCREENSHOTS === '1';
 
-/** What to do in each trial, besides tapping the right target. */
+/** What to do in each trial, besides tapping the right target. Block 1 (index 1) is WalkMode. */
 function plan(block, attempt, task, trial) {
   const k = [];
-  if (block === -1) return task === 'grid' && trial === 0 ? ['gap'] : [];
   if (task === 'grid') {
     if (block === 0 && attempt === 0 && trial === 2) return ['restart'];
     if (trial === 0) k.push('shot', 'gap', 'wrong');
     if (trial === 2) k.push('wrong');
-    if (block === 3 && trial === 3) k.push('chrome');
-    if (block === 2 && trial === 4) k.push('skip');
+    if (block === 1 && trial === 3) k.push('chrome');
+    if (block === 0 && trial === 3) k.push('skip');
   }
   if (task === 'list') {
     if (block === 1 && attempt === 0 && trial === 2) return ['reload'];
@@ -56,14 +54,12 @@ class Walkthrough {
     this.iphone14 = testInfo.project.name.endsWith('iphone14');
     this.expected = new Map(); // `${block}#${attempt}` → [[seq, cls], …] in tap order
     this.attempts = new Map(); // block → attempt number
-    this.block = -1;
+    this.block = 0;
     this.cond = null;
     this.seq = 0;
     this.seqBase = 0;
-    this.practiceLayout = 'standard';
     this.trialModes = [];      // live check of data-mode at each trial start
     this.gridFit = [];         // walking-mode grid fit, measured on screen
-    this.tlx = {};             // block → values tapped
     this.dialogs = [];
     this.notes = [];
     this.shotsDir = testInfo.outputPath('screenshots');
@@ -85,65 +81,16 @@ class Walkthrough {
 
   // ------------------------------------------------------------ screens
 
-  async setup() {
+  /** Home → New study session → the start screen (no questions) → Start. */
+  async start() {
     const p = this.page;
     await H.openApp(p, '/?sim=1');
     await expect(p.getByText('Simulated sensor (desktop)')).toBeVisible();
     await p.getByRole('link', { name: /New study session/ }).tap();
-    await expect(this.heading('New session')).toBeVisible();
-    const id = p.locator('.card').first().locator('input.input');
-    await id.fill(PID);
-    await expect(p.locator('.seg button[aria-pressed="true"]', { hasText: 'Row 3' })).toBeVisible();
-    await expect(p.locator('ol li')).toHaveText(ORDER.map((c) => COND_TEXT[c].join(' · ')));
-    const field = (t) => p.locator('.field', { hasText: t });
-    await field('Grip').getByRole('button', { name: 'One hand, thumb' }).tap();
-    await field('Age range').getByRole('button', { name: '25–34' }).tap();
-    await field('Gender').locator('input').fill('test');
-    await field('Handedness').getByRole('button', { name: 'Right' }).tap();
-    await field('Own phone').getByRole('button', { name: 'iPhone' }).tap();
-    await field('Phone use per day').getByRole('button', { name: '3–5 h' }).tap();
-    await field('while walking').getByRole('button', { name: 'Sometimes' }).tap();
-    await field('Experimenter notes').locator('textarea').fill('Playwright e2e walkthrough (simulated sensor)');
-    await this.tapBtn('Continue');
-    await expect(this.heading('Motion sensors')).toBeVisible();
-    await expect(p.getByText('SIMULATED (desktop testing)')).toBeVisible();
-  }
-
-  async calibrate() {
-    const p = this.page;
-    await p.getByRole('button', { name: /^Calibrate/ }).tap();
-    await this.tapBtn('Start (10 s)');
-    await expect(this.heading('Stand still · tap the dots')).toBeVisible();
-    for (let i = 0; i < 4; i++) {
-      await H.pause(p, 1500);
-      await H.tapEl(p, p.locator('.calib-dot'));
-    }
-    await this.btn("I'm walking — start").tap({ timeout: 15_000 });
-    await expect(this.heading('Keep walking…')).toBeVisible();
-    await expect(this.heading('Calibration result')).toBeVisible({ timeout: 20_000 });
-    await expect(p.locator('.banner-ok')).toBeVisible();
-    await this.tapBtn('Use these thresholds');
-    await expect(this.heading('Motion sensors')).toBeVisible();
-    await expect(p.locator('.kv dd').last()).toHaveText('yes');
-  }
-
-  /** The sensor screen comes first in a new session and after every resume. */
-  async continueFromSensors() {
-    await expect(this.heading('Motion sensors')).toBeVisible();
-    await this.page.getByRole('button', { name: /^Continue/ }).tap();
-  }
-
-  async practice() {
-    this.block = -1;
-    this.seqBase = 0;
-    for (const [layout, title] of [['standard', 'Standard layout'], ['walking', 'WalkMode layout']]) {
-      this.practiceLayout = layout;
-      await expect(this.heading(`Practice: ${title}`)).toBeVisible();
-      await this.tapBtn('Start practice');
-      for (const task of TASKS) await this.segment(task, PRACTICE[task]);
-    }
-    await expect(this.heading('Practice complete')).toBeVisible();
-    await this.tapBtn('Start the study');
+    await expect(this.heading(`Participant ${PID}`)).toBeVisible();
+    await expect(p.locator('ol li')).toHaveText(ORDER.map((c) => COND_TEXT[c][0]));
+    await expect(p.locator('input, textarea, .seg')).toHaveCount(0); // nothing to fill in
+    await this.tapBtn('Start');
   }
 
   async runBlock(i) {
@@ -151,11 +98,10 @@ class Walkthrough {
     this.block = i;
     this.cond = ORDER[i];
     for (;;) {
-      const walking = this.cond.endsWith('WALK');
-      await expect(this.heading(walking ? 'Walk the route' : 'Stand still')).toBeVisible();
-      await expect(p.getByText(`Block ${i + 1} of 4`)).toBeVisible();
+      await expect(this.heading('Walk the route')).toBeVisible();
+      await expect(p.getByText(`Block ${i + 1} of ${ORDER.length}`)).toBeVisible();
       await expect(p.locator('.cond-badge')).toHaveText(COND_TEXT[this.cond]);
-      if (walking) await H.pause(p, 2000); // the participant starts walking, then taps Start
+      await H.pause(p, 2000); // the participant starts walking, then taps Start
       await this.tapBtn('Start block');
       this.seqBase = 0;
       let r = 'done';
@@ -164,82 +110,28 @@ class Walkthrough {
         if (r !== 'done') break;
       }
       if (r === 'done') break;
-      this.attempts.set(i, this.attempt + 1);
-      if (r === 'reload') await this.continueFromSensors();
+      this.attempts.set(i, this.attempt + 1); // restarted, or reloaded and resumed: the block starts again
     }
-    await this.tlxScreen(i);
   }
 
-  async tlxScreen(i, { reloadAfter = null } = {}) {
+  /**
+   * Between the blocks. WebKit taps Continue; Chromium reloads the page here instead, and the
+   * finished block must survive with block 2 coming next.
+   */
+  async breakScreen() {
     const p = this.page;
-    await expect(this.heading(`Block ${i + 1} of 4 done`)).toBeVisible();
-    const values = tlxValues(i);
-    if (i === 0 && this.chromium) {
-      // A vertical swipe that starts on a slider scrolls the page and must not answer it.
-      const s0 = p.locator('.tlx-scale').first();
-      const b = await s0.boundingBox();
-      await H.touchDrag(p, b.x + b.width * 0.3, b.y + b.height / 2, 120);
-      await H.settleScroll(p, p.locator('#view'));
-      await expect(s0).toHaveClass(/unset/);
-      expect(await p.locator('#view').evaluate((v) => v.scrollTop)).toBeGreaterThan(0);
-    }
-    if (i === 2) {
-      // Reload half-way through this questionnaire: the finished block must survive.
-      await this.fillTlx(values, 3);
+    await expect(this.heading(`Block 1 of ${ORDER.length} done`)).toBeVisible();
+    await expect(p.getByText('You can stop walking now.', { exact: false })).toBeVisible();
+    if (this.chromium) {
       await H.reloadApp(p);
-      await this.continueFromSensors();
-      await expect(this.heading(`Block ${i + 1} of 4 done`)).toBeVisible();
-      await expect(p.locator('.tlx-scale.unset')).toHaveCount(6);
-    }
-    await this.fillTlx(values, 6);
-    this.tlx[i] = values;
-    await this.tapBtn('Continue');
-    if (i < 3 && i !== 2) {
-      await expect(this.heading('Short break')).toBeVisible();
+      this.reloadedOnBreak = true;
+    } else {
       await this.tapBtn('Continue');
     }
   }
 
-  async fillTlx(values, n) {
-    const p = this.page;
-    const scales = p.locator('.tlx-scale');
-    await expect(scales).toHaveCount(6);
-    for (let k = 0; k < n; k++) {
-      await expect(this.btn('Continue')).toBeDisabled();
-      const s = scales.nth(k);
-      await s.scrollIntoViewIfNeeded();
-      await H.pause(p, 150);
-      const input = s.locator('input');
-      const b = await input.boundingBox();
-      await H.tapPoint(p, b.x + (b.width * values[k]) / 100, b.y + b.height / 2);
-      await expect(input).toHaveValue(String(values[k]));
-      await expect(s).not.toHaveClass(/unset/);
-    }
-    if (n === 6) await expect(this.btn('Continue')).toBeEnabled();
-  }
-
-  async survey() {
-    const p = this.page;
-    await expect(this.heading('Last questions')).toBeVisible();
-    const field = (t) => p.locator('.field', { hasText: t });
-    await expect(this.btn('Finish')).toBeDisabled();
-    await field('While STANDING').getByRole('button', { name: 'No preference' }).tap();
-    await field('While WALKING').getByRole('button', { name: 'WalkMode' }).tap();
-    await field('Overall, which').getByRole('button', { name: 'WalkMode' }).tap();
-    const likert = { noticed: ['I noticed', 6], disruptive: ['was disruptive', 2], easierWalking: ['easier to tap', 6], detectionAccurate: ['correctly recognized', 5], wouldUse: ['turn WalkMode on', 5] };
-    for (const [text, v] of Object.values(likert)) {
-      await expect(this.btn('Finish')).toBeDisabled();
-      await field(text).getByRole('button', { name: String(v), exact: true }).tap();
-    }
-    await field('What did you like').locator('textarea').fill('Bigger buttons while walking.');
-    await field('What did you dislike').locator('textarea').fill('Nothing (automated test).');
-    await field('Any other comments').locator('textarea').fill('e2e');
-    await this.tapBtn('Finish');
-    await expect(this.heading('Thank you!')).toBeVisible();
-    return likert;
-  }
-
   // ------------------------------------------------------------ tasks
+
 
   /** Run one task segment from its intro screen. Returns 'done', 'restart' or 'reload'. */
   async segment(task, count) {
@@ -274,17 +166,17 @@ class Walkthrough {
   }
 
   async checkMode(task, t) {
-    const want = this.block === -1 ? this.practiceLayout : this.cond === 'WM-WALK' ? 'walking' : 'standard';
+    const want = this.cond === 'WM-WALK' ? 'walking' : 'standard';
     const mode = await this.mode();
     this.trialModes.push({ block: this.block, attempt: this.attempt, task, trial: t, cond: this.cond, mode, want });
-    expect(mode, `layout at start of ${task} trial ${t} in block ${this.block} (${this.cond ?? 'practice'})`).toBe(want);
+    expect(mode, `layout at start of ${task} trial ${t} in block ${this.block} (${this.cond})`).toBe(want);
   }
 
   async shot(name) {
     const mode = await this.mode();
     let label = null;
     if (this.cond === 'WM-WALK' && mode === 'walking') label = 'walking';
-    else if (this.cond === 'STD-STAND' && mode === 'standard') label = 'standard';
+    else if (this.cond === 'STD-WALK' && mode === 'standard') label = 'standard';
     if (!label) return;
     await H.pause(this.page, 450); // let transitions, ripples and flashes finish
     const file = `${name}-${label}.png`;
@@ -515,24 +407,23 @@ class Walkthrough {
       await dl.saveAs(file);
       out[key] = file;
     }
-    await expect(p.getByText(/^Downloaded walkmode_P99_\d{8}-\d{4}_taps\.csv$/)).toBeVisible();
+    await expect(p.getByText(new RegExp(`^Downloaded walkmode_${PID}_\\d{8}-\\d{4}_taps\\.csv$`))).toBeVisible();
     return out;
   }
 }
 
-test('full P99 study session with touch input', async ({ page, context }, testInfo) => {
+test('full study session with touch input', async ({ page, context }, testInfo) => {
   const w = new Walkthrough(page, testInfo);
   const issues = H.watchConsole(page);
   await H.addProbes(context);
   await page.waitForTimeout(testInfo.parallelIndex * 1500); // stagger the first loads (see helpers.mjs)
   page.on('dialog', (d) => { w.dialogs.push(d.type()); d.accept().catch(() => {}); });
 
-  await test.step('setup', () => w.setup());
-  await test.step('calibration (simulated sensor)', () => w.calibrate());
-  await test.step('practice', async () => { await w.continueFromSensors(); await w.practice(); });
-  for (let i = 0; i < 4; i++) await test.step(`block ${i + 1}: ${ORDER[i]}`, () => w.runBlock(i));
-  let likert;
-  await test.step('final survey', async () => { likert = await w.survey(); });
+  await test.step('start: no setup questions', () => w.start());
+  await test.step(`block 1: ${ORDER[0]}`, () => w.runBlock(0));
+  await test.step('break between blocks', () => w.breakScreen());
+  await test.step(`block 2: ${ORDER[1]}`, () => w.runBlock(1));
+  await expect(w.heading('Thank you!')).toBeVisible();
   let files;
   await test.step('export', async () => { files = await w.exportFiles(); });
 
@@ -540,41 +431,34 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
   const probe = await H.readProbe(page);
 
   await test.step('exported session is complete', () => {
-    expect(s.schema).toBe('walkmode-session/1');
+    expect(s.schema).toBe('walkmode-session/2');
     expect(s.participantId).toBe(PID);
     expect(s.status).toBe('complete');
     expect(s.stage).toBe('done');
-    expect(s.orderRow).toBe(2);
+    expect(s.orderRow).toBe(0);
     expect(s.order).toEqual(ORDER);
     expect(s.sensor.source).toBe('sim');
-    expect(s.calibration?.ok).toBe(true);
+    expect(Object.keys(s.thresholds).sort()).toEqual(['enterHoldSec', 'enterSigma', 'exitHoldSec', 'exitSigma']);
+    for (const gone of ['demographics', 'posture', 'calibration', 'practice', 'preference', 'notes']) {
+      expect(s, `no ${gone} in the simplified study`).not.toHaveProperty(gone);
+    }
     expect(s.blocks.map((b) => b.condition.code)).toEqual(ORDER);
-    expect(s.blocks.map((b) => b.index)).toEqual([0, 1, 2, 3]);
+    expect(s.blocks.map((b) => b.index)).toEqual([0, 1]);
     expect(s.abortedBlocks.map((b) => [b.index, b.reason])).toEqual([[0, 'restart'], [1, 'resumed']]);
     expect(s.currentBlock).toBeNull();
-    expect(s.practice.trials).toHaveLength(8);
     for (const [i, b] of s.blocks.entries()) {
       expect(b.trials.map((t) => t.task)).toEqual(TASKS.flatMap((t) => Array(TRIALS[t]).fill(t)));
-      expect(b.trials.map((t) => t.seq)).toEqual([...Array(21).keys()]);
-      expect(b.tlxPending).toBeUndefined();
-      const vals = tlxValues(i);
-      expect(b.tlx).toMatchObject({ mental: vals[0], physical: vals[1], temporal: vals[2], performance: vals[3], effort: vals[4], frustration: vals[5] });
+      expect(b.trials.map((t) => t.seq)).toEqual([...Array(PER_BLOCK).keys()]);
+      expect(b).not.toHaveProperty('tlx');
       const outcomes = b.trials.map((t) => t.outcome);
-      expect(outcomes.filter((o) => o !== 'success')).toEqual(i === 2 ? ['skipped'] : []);
+      expect(outcomes.filter((o) => o !== 'success')).toEqual(i === 0 ? ['skipped'] : []);
     }
-    expect(s.blocks[2].trials[4].outcome).toBe('skipped');
-    expect(s.preference).toMatchObject({ standing: 'none', walking: 'walkmode', overall: 'walkmode' });
-    expect(s.preference.likert).toEqual(Object.fromEntries(Object.entries(likert).map(([k, [, v]]) => [k, v])));
-    expect(s.demographics).toMatchObject({ ageRange: '25-34', handedness: 'right', phoneOS: 'ios', phoneHours: '3-5', walkUseFreq: 'sometimes', gender: 'test' });
+    expect(s.blocks[0].trials[3].outcome).toBe('skipped');
   });
 
   await test.step('taps are classified as intended', () => {
-    const check = (label, taps, key) => {
-      expect(taps.map((t) => [t.seq, t.cls]), `${label} taps (seq, class)`).toEqual(w.expected.get(key));
-    };
-    check('practice', s.practice.taps, '-1#0');
     for (const [i, b] of s.blocks.entries()) {
-      check(`block ${i + 1}`, b.taps, `${i}#${w.attempts.get(i) || 0}`);
+      expect(b.taps.map((t) => [t.seq, t.cls]), `block ${i + 1} taps (seq, class)`).toEqual(w.expected.get(`${i}#${w.attempts.get(i) || 0}`));
       expect(b.taps.every((t) => t.block === i)).toBe(true);
       for (const tr of b.trials) {
         const mine = b.taps.filter((t) => t.seq === tr.seq);
@@ -585,14 +469,14 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
     }
   });
 
-  await test.step('walking layout only in WalkMode + Walking blocks, never under a finger', () => {
+  await test.step('walking layout only in the WalkMode block, never under a finger', () => {
     for (const b of s.blocks) {
       const code = b.condition.code;
       const toWalking = b.modeTimeline.filter((m) => m.to === 'walking');
-      const detectorWalked = b.detectorTimeline.some((d) => d.state === 'walking');
+      expect(b.detectorTimeline.some((d) => d.state === 'walking'), `${code}: the detector saw walking`).toBe(true);
       if (code === 'WM-WALK') {
         expect(toWalking.length + (b.modeTimeline[0].mode === 'walking' ? 1 : 0)).toBeGreaterThan(0);
-        expect(b.trials.filter((t) => t.modeAtStart !== 'walking'), 'WM-WALK trials that started in the standard layout').toEqual([]);
+        expect(b.trials.filter((t) => t.modeAtStart !== 'walking'), 'WalkMode trials that started in the standard layout').toEqual([]);
         expect(b.trials.filter((t) => t.task === 'grid').every((t) => t.layout.target === 64 && t.layout.cols === 4)).toBe(true);
       } else {
         expect(toWalking, `${code}: no switch to walking`).toEqual([]);
@@ -600,8 +484,6 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
         expect(b.trials.every((t) => t.modeAtStart === 'standard' && t.modeAtEnd === 'standard' && t.layout.target === 40)).toBe(true);
         expect(b.taps.every((t) => t.mode === 'standard')).toBe(true);
       }
-      if (code === 'STD-WALK') expect(detectorWalked, 'STD-WALK: the detector did see walking').toBe(true);
-      if (code.endsWith('STAND')) expect(detectorWalked, `${code}: no walking detected while standing`).toBe(false);
     }
     expect(w.holdResult, 'held-finger check ran').toBeTruthy();
     expect(probe.mutations.length).toBeGreaterThan(0);
@@ -622,14 +504,13 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
     }
   });
 
-  await test.step('reload resumes without losing finished blocks', () => {
-    // Mid-block reload (block 2) and TLX reload (block 3) both happened above; the export has every
-    // finished block once, block 2 restarted with fresh stimuli, and block 3 kept its trials.
-    expect(probe.loads).toBeGreaterThanOrEqual(3); // more if a load hit a dev-server connection reset
+  await test.step('reloads resume without losing finished blocks', () => {
+    // Block 2 was reloaded mid-way (and restarted with fresh stimuli); Chromium also reloaded on the break screen.
+    expect(probe.loads).toBeGreaterThanOrEqual(w.reloadedOnBreak ? 3 : 2); // more if a load hit a dev-server reset
     expect(w.dialogs.filter((d) => d === 'beforeunload').length).toBeGreaterThan(0);
     const aborted = s.abortedBlocks.find((b) => b.reason === 'resumed');
     expect(aborted.index).toBe(1);
-    expect(aborted.trials.length).toBe(12); // grid 10 + list 2 finished before the reload
+    expect(aborted.trials.length).toBe(TRIALS.grid + 2); // all grid trials + 2 contacts before the reload
     const firstTarget = (b) => b.trials[0].target;
     expect(firstTarget(aborted) === firstTarget(s.blocks[1]) && aborted.trials[1].target === s.blocks[1].trials[1].target).toBe(false);
   });
@@ -648,6 +529,8 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
     expect(r.status, r.stderr.slice(-3000)).toBe(0);
     expect(fs.existsSync(path.join(out, 'summary.md'))).toBe(true);
     expect(fs.existsSync(path.join(rep, 'numbers.tex'))).toBe(true);
+    const st = JSON.parse(fs.readFileSync(path.join(out, 'stats.json'), 'utf8'));
+    expect(Object.keys(st.ttest)).toEqual(['time_s', 'errors', 'misses']);
   });
 
   await test.step('Sessions page lists the finished session', async () => {
@@ -656,7 +539,7 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
     await page.getByRole('link', { name: /Sessions & export/ }).tap();
     const card = page.locator('.card', { hasText: `${PID} · complete` });
     await expect(card).toBeVisible();
-    await expect(card.locator('tbody tr')).toHaveCount(5);
+    await expect(card.locator('tbody tr')).toHaveCount(ORDER.length);
     await expect(card.getByRole('link', { name: /Resume/ })).toHaveCount(0);
   });
 
@@ -664,6 +547,13 @@ test('full P99 study session with touch input', async ({ page, context }, testIn
     await H.openApp(page, `/?sim=1#/study/resume/${s.sessionId}`);
     await expect(w.heading('Thank you!')).toBeVisible();
     await expect(page.locator('.card', { hasText: `${PID} · complete` })).toBeVisible();
+  });
+
+  await test.step('the next participant gets the other order', async () => {
+    await H.openApp(page, '/?sim=1');
+    await page.getByRole('link', { name: /New study session/ }).tap();
+    await expect(w.heading('Participant P02')).toBeVisible();
+    await expect(page.locator('ol li')).toHaveText(['WalkMode', 'Standard']);
   });
 
   fs.writeFileSync(testInfo.outputPath('walkthrough.json'), JSON.stringify({

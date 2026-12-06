@@ -1,11 +1,10 @@
 // Demo mode: run any task continuously, with Auto / forced layouts. Nothing is saved.
 
-import { h, clear } from './util.js';
+import { h, clear, segmented } from './util.js';
 import { makeRng } from './rng.js';
 import { BlockLog } from './logger.js';
 import { buildTaskScreen, runSegment } from './tasks/runner.js';
 import { TASKS } from './study.js';
-import { segmented } from './questionnaires.js';
 
 export function renderDemo(view, { motion, adapter }) {
   let taskId = 'grid';

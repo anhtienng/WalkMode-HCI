@@ -1,6 +1,6 @@
 # WalkMode
 
-A movement-aware mobile web interface. When the phone's accelerometer detects **walking**, touch targets get bigger and the spacing between them grows. When the user **stops**, the standard layout returns. The repo also contains everything needed to run and analyse a 2 × 2 within-subjects study (Interface: Standard / WalkMode × Mobility: Standing / Walking) for an HCI class project.
+A movement-aware mobile web interface. When the phone's accelerometer detects **walking**, touch targets get bigger and the spacing between them grows. When the user **stops**, the standard layout returns. The repo also contains everything needed to run and analyse a within-subjects study for an HCI class project: each participant does the same tasks while walking with the **Standard** interface and with **WalkMode**, compared with paired t-tests.
 
 | Part | Where |
 |---|---|
@@ -43,11 +43,9 @@ Participant data is **not** in the repo (`data/` is git-ignored), so the public 
 ## 3. Run a session
 
 Follow [`study/protocol.md`](study/protocol.md). In short:
-1. **New study session.** Enter the participant ID (P01, P02, …). The condition order comes from a balanced Latin square.
-2. **Sensors.** Enable motion access, then calibrate (~30 s: stand and tap dots, then walk).
-3. **Practice** in both layouts.
-4. **Four blocks.** Each block runs the app launcher (10 trials), contacts (6) and settings (5), followed by NASA-TLX.
-5. **Final preference questionnaire, then export** (share sheet, download, or copy).
+1. **New study session → Start.** No questions: the participant ID (P01, P02, …) is assigned automatically and sets the order (odd numbers Standard first, even WalkMode first). On iPhone, Start also asks for motion access.
+2. **Two walking blocks**, Standard and WalkMode. Each runs the app launcher, contacts and settings tasks with 4 targets each (12 trials), with a short break between the blocks.
+3. **Export** from the Thank-you screen (share sheet, download, or copy).
 
 Data autosaves after every trial. If the page is closed, **Home → Resume** continues the session; an interrupted block restarts with fresh stimuli.
 
@@ -61,9 +59,9 @@ python analysis/analyze.py           # reads data/*.json
 ```
 
 **Outputs:**
-- `analysis/output/summary.md` — means with within-subject 95% CIs, 2×2 RM-ANOVA, Holm-corrected planned comparisons, TOST equivalence for standing, detector behaviour, preferences.
-- `analysis/output/*.csv` — tidy tables of trials, taps, TLX, blocks, preferences and per-participant aggregates.
-- `report/generated/` — figures (`fig_*.pdf/png`), `tables.tex` and `numbers.tex`, which the report includes automatically.
+- `analysis/output/summary.md` — every number for the report's results section: participants and data, detector behaviour, paired t-tests of WalkMode vs Standard (both while walking; one test per measure, Holm-corrected over completion time, selection errors and missed taps; M (SD), difference with 95% CI, t, p, d_z), tap accuracy and per-task time.
+- `analysis/output/*.csv` — tidy tables of trials, taps, blocks, participants and per-participant aggregates.
+- `report/generated/` — figures (`fig_*.pdf/png`), `tables.tex` (including `\TTestTable`, laid out like the t-test table of `report/final/walkmode_report.tex`) and `numbers.tex`.
 
 To test the pipeline before you have data:
 
@@ -90,7 +88,7 @@ npm test                        # node --test tests/*.test.mjs
 ### Browser walkthrough (Playwright)
 
 `tests/e2e/` drives the app with touch input in WebKit (closest to iPhone Safari) and Chromium, on an iPhone 14 screen (390 × 664) and a small 375 × 548 screen:
-- `session.spec.mjs` runs a complete session as **P99** with the simulated sensor: setup, calibration, practice, 4 blocks with NASA-TLX, survey and export. It includes deliberate wrong taps and taps in gaps or on labels, a list scroll, a finger held down while the layout wants to change, a block restart, and reloads in the middle of a block and during a TLX. It then checks the exported JSON tap by tap and runs `analysis/analyze.py` on it, writing into `test-results/`, not `data/` or `report/generated/`.
+- `session.spec.mjs` runs a complete session (P01, Standard first) with the simulated sensor: Start, two walking blocks and export, then checks that P02 gets the other order. It includes deliberate wrong taps and taps in gaps or on labels, a list scroll, a finger held down while the layout wants to change, a block restart, a skipped trial, a reload in the middle of a block and (Chromium) a reload on the break screen. It then checks the exported JSON tap by tap and runs `analysis/analyze.py` on it, writing into `test-results/`, not `data/` or `report/generated/`.
 - `pages.spec.mjs` covers Home, Demo, Sensor monitor and Sessions.
 
 Both fail on any console error.
@@ -102,7 +100,7 @@ npm run e2e            # ~7 min; serves the repo with python3 -m http.server 800
 npm run screenshots    # WebKit iPhone 14 only; rewrites the figures in report/screenshots/
 ```
 
-The analysis step uses `.venv/bin/python` if it exists, otherwise `python3` (override with `PYTHON=…`). It is skipped with a warning if numpy, pandas, scipy or matplotlib is missing. Traces and the P99 export land in `test-results/`, which is git-ignored.
+The analysis step uses `.venv/bin/python` if it exists, otherwise `python3` (override with `PYTHON=…`). It is skipped with a warning if numpy, pandas, scipy or matplotlib is missing. Traces and the test session's export land in `test-results/`, which is git-ignored.
 
 ## How it works
 
@@ -122,7 +120,7 @@ The detector works on the magnitude of acceleration including gravity, which doe
 
 A window counts as walking when σ ≥ 0.6 m/s², cadence is 1.2–3 Hz and the rhythm is regular. Hysteresis then decides the state: walking-like windows must persist 0.3 s to switch on, and still-like windows 1 s to switch off. The rhythm check is what keeps tap jolts from counting as walking.
 
-Calibration sets per-participant thresholds. In simulation the detector switches on about 1.6 s after walking starts and off about 2 s after stopping. It ignores tap jolts and pauses of up to about 1 s; a pause of 1.5 s or more returns the standard layout (see the tests). The hold times are short on purpose, to favour responsiveness.
+In simulation the detector switches on about 1.6 s after walking starts and off about 2 s after stopping. It ignores tap jolts and pauses of up to about 1 s; a pause of 1.5 s or more returns the standard layout (see the tests). The hold times are short on purpose, to favour responsiveness.
 
 ### Adaptation (`js/adapt.js`)
 
@@ -151,15 +149,15 @@ The default **touch-idle** policy defers a layout change while a finger is down 
 
 ### Configuration
 
-Everything tunable is in `js/config.js`: sizes, detector thresholds, trial counts, timeouts and the switch policy. The detector's **Sensitivity** can also be adjusted live in **Sensor monitor** and saved per device: the *Walk* / *Stop threshold* (θ_in / θ_out on σ, shown as "Movement") and the *Turn-on* / *Turn-off delay* (the hold times). Calibration replaces only the two thresholds; every session records all four values it ran with in `thresholds`.
+Everything tunable is in `js/config.js`: sizes, detector thresholds, trial counts, timeouts and the switch policy. The detector's **Sensitivity** can also be adjusted live in **Sensor monitor** and saved per device: the *Walk* / *Stop threshold* (θ_in / θ_out on σ, shown as "Movement") and the *Turn-on* / *Turn-off delay* (the hold times). Every study session uses the values saved on the phone and records all four in `thresholds`.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | "Motion sensors not active" on a phone | The page must be HTTPS (GitHub Pages). On iPhone, tap **Enable** → Allow. If you tapped Deny, close the tab or app and reopen it. On Android Chrome, check Site settings → Motion sensors. |
-| Walking is not detected | Open **Sensor monitor** while walking. If the blue *Movement* line stays below the dashed walk-threshold line, lower *Walk threshold* (or calibrate in the study flow). |
-| The layout switches while standing | Raise *Walk threshold*, or calibrate. |
+| Walking is not detected | Open **Sensor monitor** while walking. If the blue *Movement* line stays below the dashed walk-threshold line, lower *Walk threshold*. |
+| The layout switches while standing | Raise *Walk threshold*. |
 | The layout reacts too slowly | Lower *Turn-on delay* or *Turn-off delay* in **Sensor monitor**. About 1–1.5 s of step recognition comes on top of each delay. |
 | The layout switches back at every short stop | Raise *Turn-off delay*. |
 | Exported file not found on iPhone | Use **Share files → Save to Files** or AirDrop, or **Copy JSON** and paste it into a note. |

@@ -1,5 +1,5 @@
-// Study flow: setup → sensor check (+ calibration) → practice → 4 counterbalanced blocks
-// (intro, countdown, grid/list/nav tasks, NASA-TLX) → preference survey → export.
+// Study flow: start (participant ID assigned automatically) → sensor check only if no motion data →
+// 2 counterbalanced walking blocks, Standard and WalkMode (intro, countdown, grid/list/nav tasks) → export.
 
 import { CONFIG, CONDITIONS, IFACE_LABEL, MOBILITY_LABEL } from './config.js';
 import { rowForParticipant, orderForRow, participantNumber } from './latin.js';
@@ -11,8 +11,6 @@ import { buildTaskScreen, runSegment } from './tasks/runner.js';
 import { createGridTask } from './tasks/grid.js';
 import { createListTask } from './tasks/list.js';
 import { createNavTask } from './tasks/nav.js';
-import { tlxForm, demographicsForm, preferenceForm, segmented } from './questionnaires.js';
-import { runCalibration } from './calibrate.js';
 import { exportPanel } from './sessions.js';
 
 export const TASKS = { grid: createGridTask, list: createListTask, nav: createNavTask };
@@ -42,7 +40,6 @@ export function renderStudy(view, ctx, params = {}) {
     }
     return ok;
   };
-  const isCancelled = () => cancelled;
   const guard = (e) => { e.preventDefault(); e.returnValue = ''; };
 
   document.body.classList.add('in-study');
@@ -58,15 +55,6 @@ export function renderStudy(view, ctx, params = {}) {
     view.append(h('div', { class: 'page' }, h('h1', {}, title), [].concat(body).map((p) => (typeof p === 'string' ? h('p', { class: 'lead' }, p) : p)), extra, h('div', { style: { height: '12px' } }), btn));
     view.scrollTop = 0;
     await waitClick(btn);
-  }
-
-  async function choiceScreen({ title, body = '', choices }) {
-    clear(view);
-    return new Promise((resolve) => {
-      view.append(h('div', { class: 'page' }, h('h1', {}, title), body ? h('p', { class: 'lead' }, body) : null,
-        h('div', { class: 'stack' }, choices.map(([v, label, primary]) =>
-          h('button', { class: `btn btn-block ${primary ? 'btn-primary' : ''}`, type: 'button', onclick: () => resolve(v) }, label)))));
-    });
   }
 
   async function countdown(n) {
@@ -131,202 +119,56 @@ export function renderStudy(view, ctx, params = {}) {
     return `P${String(n).padStart(2, '0')}`;
   }
 
-  function setupScreen() {
+  let permissionRequest = null; // iOS motion-permission prompt started by the Start tap
+
+  /** One screen: the next participant ID, its condition order, and Start (which also asks for motion access). */
+  function startScreen() {
     return new Promise((resolve) => {
       clear(view);
-      let pid = suggestId();
-      let row = rowForParticipant(pid);
-      let rowManual = false;
-      const posture = { hand: 'right', grip: 'one-thumb' };
-      let notes = '';
-
-      const orderBox = h('div', { class: 'stack' });
-      const dupWarn = h('div', { class: 'banner banner-warn', hidden: true });
-      const renderOrder = () => {
-        clear(orderBox).append(
-          segmented([[0, 'Row 1'], [1, 'Row 2'], [2, 'Row 3'], [3, 'Row 4']], (v) => { row = v; rowManual = true; renderOrder(); }, row),
-          h('ol', { style: { margin: '6px 0 0', paddingLeft: '20px' } },
-            orderForRow(row).map((code) => h('li', {}, condLabel(CONDITIONS.find((c) => c.code === code))))));
-        const dup = listSessions().some((s) => s.participantId === pid);
-        dupWarn.hidden = !dup;
-        dupWarn.textContent = dup ? `A session for ${pid} already exists on this device.` : '';
-      };
-      const idInput = h('input', {
-        class: 'input', type: 'text', value: pid, autocapitalize: 'characters', autocomplete: 'off',
-        oninput: (e) => {
-          pid = e.target.value.trim();
-          if (!rowManual) row = rowForParticipant(pid || 'P1');
-          renderOrder();
-        },
-      });
-      const demoBox = h('div');
-      const demographics = demographicsForm(demoBox);
-      const err = h('div', { class: 'banner banner-err', hidden: true });
-      const go = h('button', { class: 'btn btn-primary btn-block', type: 'button' }, 'Continue');
+      const pid = suggestId();
+      const row = rowForParticipant(pid);
+      const order = orderForRow(row);
+      const go = h('button', { class: 'btn btn-primary btn-block', type: 'button', style: { minHeight: '56px' } }, 'Start');
       go.addEventListener('click', () => {
-        if (!pid) { err.hidden = false; err.textContent = 'Enter a participant ID.'; return; }
-        const s = createSession({
-          participantId: pid, order: orderForRow(row), orderRow: row, posture, demographics,
-          sensor: motion.status(), thresholds: motion.thresholds,
-        });
-        s.notes = notes;
-        s.stage = 'sensor';
+        // iOS shows the motion prompt only in response to a tap, so ask here, before anything async.
+        if (motion.needsPermission() && motion.permission !== 'granted') permissionRequest = motion.requestPermission();
+        const s = createSession({ participantId: pid, order, orderRow: row, sensor: motion.status(), thresholds: motion.thresholds });
         save(s);
         resolve(s);
-      });
-      renderOrder();
+      }, { once: true });
       view.append(h('div', { class: 'page' },
-        h('h1', {}, 'New session'),
-        h('p', { class: 'lead' }, 'Experimenter fills in the first card; the participant can fill in the rest.'),
-        h('div', { class: 'card' },
-          h('label', { class: 'field' }, h('span', {}, 'Participant ID'), idInput),
-          dupWarn,
-          h('div', { class: 'field' }, h('span', { class: 'small', style: { fontWeight: 600 } }, 'Condition order (balanced Latin square)'), orderBox),
-          h('div', { class: 'field' }, h('span', {}, 'Hand holding the phone'),
-            segmented([['right', 'Right'], ['left', 'Left']], (v) => { posture.hand = v; }, posture.hand)),
-          h('div', { class: 'field' }, h('span', {}, 'Grip'),
-            segmented([['one-thumb', 'One hand, thumb'], ['two-thumbs', 'Two thumbs'], ['hold-index', 'Hold + index finger']], (v) => { posture.grip = v; }, posture.grip)),
-          h('label', { class: 'field' }, h('span', {}, 'Experimenter notes (route, conditions…)'),
-            h('textarea', { class: 'input', oninput: (e) => { notes = e.target.value; } }))),
-        h('div', { class: 'card' }, h('h2', { style: { marginTop: 0 } }, 'About you'), demoBox),
-        err, go));
+        h('h1', {}, `Participant ${pid}`),
+        h('p', { class: 'lead' }, 'You will do three short tasks twice while walking, once with each interface:'),
+        h('ol', { class: 'lead' }, order.map((code) => h('li', {}, IFACE_LABEL[CONDITIONS.find((c) => c.code === code).iface]))),
+        go));
     });
   }
 
-  async function calibrationResult(cal) {
-    const body = h('dl', { class: 'kv' },
-      h('dt', {}, 'Movement standing'), h('dd', {}, String(cal.stillSigma ?? '–')),
-      h('dt', {}, 'Movement walking'), h('dd', {}, String(cal.walkSigma ?? '–')),
-      h('dt', {}, 'Walking step rate'), h('dd', {}, cal.walkCadence ? `${Math.round(cal.walkCadence * 60)} steps/min` : '–'),
-      h('dt', {}, 'Walk threshold'), h('dd', {}, String(cal.enterSigma)),
-      h('dt', {}, 'Stop threshold'), h('dd', {}, String(cal.exitSigma)));
-    clear(view);
-    return new Promise((resolve) => {
-      view.append(h('div', { class: 'page' },
-        h('h1', {}, 'Calibration result'),
-        cal.ok ? h('div', { class: 'banner banner-ok' }, 'Walking and standing were clearly different.')
-          : h('div', { class: 'banner banner-warn' }, cal.reason || 'Calibration was not conclusive.'),
-        h('div', { class: 'card' }, body),
-        h('div', { class: 'stack' },
-          cal.ok ? h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => resolve('use') }, 'Use these thresholds') : null,
-          h('button', { class: 'btn btn-block', type: 'button', onclick: () => resolve('redo') }, 'Redo calibration'),
-          h('button', { class: 'btn btn-block', type: 'button', onclick: () => resolve('keep') }, 'Keep current thresholds'))));
-    });
-  }
-
-  /** Where the sensor screen's Continue leads; after a resume that is not always practice. */
-  function nextStepLabel(session) {
-    if (session.stage === 'blocks') {
-      const pending = session.blocks.find((b) => b.tlxPending);
-      return pending ? `Continue to the block ${pending.index + 1} questionnaire` : `Continue to block ${session.blocks.length + 1}`;
-    }
-    if (session.stage === 'survey') return 'Continue to the final questions';
-    return 'Continue to practice';
-  }
-
-  async function sensorScreen(session) {
-    for (;;) {
-      if (cancelled) return false;
-      const choice = await new Promise((resolve) => {
+  /** Make sure motion data is arriving. Shows a screen only when it is not (no permission yet, denied, no sensor). */
+  async function ensureSensors() {
+    if (permissionRequest) await permissionRequest;
+    if (motion.source === 'none') await motion.waitForDeviceSamples(1500);
+    while (!cancelled && motion.source === 'none') {
+      await new Promise((resolve) => {
         clear(view);
-        const kv = h('dl', { class: 'kv' });
-        const warn = h('div', { class: 'banner banner-warn', hidden: true });
-        const cont = h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => done('continue') }, nextStepLabel(session));
-        const update = () => {
-          const st = motion.status();
-          clear(kv).append(
-            h('dt', {}, 'Source'), h('dd', {}, st.source === 'device' ? 'Phone sensors' : st.source === 'sim' ? 'SIMULATED (desktop testing)' : 'No data yet'),
-            h('dt', {}, 'Readings'), h('dd', {}, `${st.rateHz} per second`),
-            h('dt', {}, 'Detector'), h('dd', {}, st.state),
-            h('dt', {}, 'Movement now'), h('dd', {}, motion.features.sigma.toFixed(2)),
-            h('dt', {}, 'Thresholds'), h('dd', {}, `walk ${st.thresholds.enterSigma} · stop ${st.thresholds.exitSigma}`),
-            h('dt', {}, 'Delays'), h('dd', {}, `turn-on ${st.thresholds.enterHoldSec} s · turn-off ${st.thresholds.exitHoldSec} s`),
-            h('dt', {}, 'Calibrated'), h('dd', {}, session.calibration ? 'yes' : 'no'));
-          cont.disabled = st.source === 'none';
-          warn.hidden = st.source !== 'sim';
-          warn.textContent = 'Simulated sensor is active. Use this only for testing; real sessions need phone sensors.';
-        };
-        const off = motion.on('status', update);
-        const iv = setInterval(update, 500);
-        const dispose = () => { off(); clearInterval(iv); disposers.delete(dispose); };
+        const off = motion.on('status', () => { if (motion.source !== 'none') done(); });
+        const dispose = () => { off(); disposers.delete(dispose); };
         disposers.add(dispose);
-        const done = (v) => { dispose(); resolve(v); };
+        const done = () => { dispose(); resolve(); };
         const needPerm = motion.needsPermission() && motion.permission !== 'granted';
         view.append(h('div', { class: 'page' },
-          h('h1', {}, 'Motion sensors'),
+          h('h1', {}, 'Motion sensors needed'),
           h('p', { class: 'lead' }, 'WalkMode uses the phone’s accelerometer to tell when you are walking. Nothing leaves this phone.'),
-          needPerm ? h('button', {
-            class: 'btn btn-primary btn-block', type: 'button',
-            onclick: async () => { await motion.requestPermission(); await motion.waitForDeviceSamples(1200); done('refresh'); },
-          }, 'Enable motion sensors') : null,
-          motion.permission === 'denied' ? h('div', { class: 'banner banner-err' }, 'Motion access was denied. On iPhone: close the tab, reopen the page, and tap Allow.') : null,
-          h('div', { class: 'card' }, kv),
-          warn,
+          motion.permission === 'denied' ? h('div', { class: 'banner banner-err' }, 'Motion access was denied. On iPhone: close the app or tab, reopen it, and tap Allow.') : null,
           h('div', { class: 'stack' },
-            h('button', { class: 'btn btn-block', type: 'button', onclick: () => done('calibrate') }, session.calibration ? 'Calibrate again' : 'Calibrate (recommended, ~30 s)'),
-            cont,
-            motion.source !== 'device' ? h('button', { class: 'btn btn-block btn-sm', type: 'button', onclick: () => { motion.enableSim(true); update(); } }, 'Use simulated sensor (desktop testing)') : null)));
-        update();
+            needPerm ? h('button', {
+              class: 'btn btn-primary btn-block', type: 'button',
+              onclick: async () => { await motion.requestPermission(); await motion.waitForDeviceSamples(1200); done(); },
+            }, 'Enable motion sensors') : null,
+            h('button', { class: 'btn btn-block btn-sm', type: 'button', onclick: () => { motion.enableSim(true); done(); } }, 'Use simulated sensor (desktop testing)'))));
       });
-      if (choice === 'refresh') continue;
-      if (choice === 'calibrate') {
-        const cal = await runCalibration(view, motion, isCancelled);
-        if (cancelled) return false;
-        if (cal) {
-          const r = await calibrationResult(cal);
-          if (r === 'use') {
-            motion.setThresholds(cal);
-            session.calibration = cal;
-          } else if (r === 'redo') {
-            session.calibrationAttempts = (session.calibrationAttempts || 0) + 1;
-            continue;
-          }
-        }
-        session.thresholds = motion.thresholds;
-        save(session);
-        continue;
-      }
-      session.thresholds = motion.thresholds;
-      session.sensor = motion.status();
-      save(session);
-      return true;
     }
-  }
-
-  async function practice(session) {
-    for (;;) {
-      const log = new BlockLog({ index: -1, practice: true, condition: null, motion, adapter });
-      const stop = () => { log.finish(); disposers.delete(stop); };
-      disposers.add(stop);
-      const layouts = [
-        ['standard', 'Standard layout', 'This is the normal layout. Try each task once or twice. Accuracy matters more than speed, but work at a natural pace.'],
-        ['walking', 'WalkMode layout', 'When WalkMode detects walking, buttons get bigger with more space between them. In the study this happens automatically; here it is shown on purpose so you know what to expect.'],
-      ];
-      let seq = 0;
-      for (const [layout, title, text] of layouts) {
-        await infoScreen({ title: `Practice: ${title}`, body: [text], button: 'Start practice' });
-        if (cancelled) return;
-        adapter.setOverride(layout, 'practice');
-        for (const [k, taskId] of TASK_ORDER.entries()) {
-          await segmentIntro(taskId, k, TASK_ORDER.length, 'practice');
-          if (cancelled) return;
-          const res = await runSeg(taskId, CONFIG.practice[taskId], makeRng(session.participantId, 'practice', layout, taskId), log,
-            { practice: true, seqStart: seq, footer: `Practice · ${title}` });
-          seq += res.trials.length;
-          if (cancelled) return;
-        }
-        adapter.setOverride(null, 'practice-end');
-      }
-      session.practice = log.finish();
-      disposers.delete(stop);
-      save(session);
-      const c = await choiceScreen({
-        title: 'Practice complete',
-        body: 'Next come 4 blocks. Each block has the same three tasks, followed by a short questionnaire.',
-        choices: [['start', 'Start the study', true], ['again', 'Practice again']],
-      });
-      if (c === 'start' || cancelled) return;
-    }
+    return !cancelled;
   }
 
   async function runBlock(session, i) {
@@ -343,7 +185,7 @@ export function renderStudy(view, ctx, params = {}) {
           h('span', { class: `cond-badge ${walking ? 'walk' : ''}` }, MOBILITY_LABEL[cond.mobility])),
         h('h1', {}, walking ? 'Walk the route' : 'Stand still'),
         h('p', { class: 'lead', style: { maxWidth: '340px' } }, walking
-          ? 'Start walking along the route at your normal pace, then tap Start. Keep walking until the questionnaire appears.'
+          ? 'Start walking along the route at your normal pace, then tap Start. Keep walking until the block is done.'
           : 'Stand at the marked spot, then tap Start. Stay standing for the whole block.'),
         h('p', { class: 'lead', style: { maxWidth: '340px' } }, cond.iface === 'walkmode'
           ? 'WalkMode is ON: the layout enlarges automatically while you walk.'
@@ -388,26 +230,11 @@ export function renderStudy(view, ctx, params = {}) {
         save(session);
         continue;
       }
-      // Keep the finished block even if the page is closed during its questionnaire.
-      data.tlx = null;
-      data.tlxPending = true;
       session.blocks.push(data);
       session.currentBlock = null;
       save(session);
-      await askTlx(session, data);
       return;
     }
-  }
-
-  async function askTlx(session, block) {
-    const walking = block.condition.mobility === 'walking';
-    block.tlx = await tlxForm(view, {
-      title: `Block ${block.index + 1} of ${session.order.length} done`,
-      subtitle: walking ? 'You can stop walking now. Please rate the block you just finished.' : 'Please rate the block you just finished.',
-    });
-    if (cancelled) return;
-    delete block.tlxPending;
-    save(session);
   }
 
   function showDone(session) {
@@ -415,7 +242,7 @@ export function renderStudy(view, ctx, params = {}) {
     removeEventListener('beforeunload', guard);
     view.append(h('div', { class: 'page' },
       h('h1', {}, 'Thank you!'),
-      h('p', { class: 'lead' }, 'The session is complete. Export the data before closing this page (it also stays saved on this phone under Sessions).'),
+      h('p', { class: 'lead' }, 'You can stop walking now. The session is complete. Export the data before closing this page (it also stays saved on this phone under Sessions).'),
       exportPanel(session),
       h('a', { class: 'btn btn-block', href: '#/' }, 'Back to home')));
   }
@@ -443,51 +270,35 @@ export function renderStudy(view, ctx, params = {}) {
       }
       if (session.thresholds) motion.setThresholds(session.thresholds);
     } else {
-      motion.restoreDeviceThresholds(); // don't inherit the previous participant's calibration
-      session = await setupScreen();
+      motion.restoreDeviceThresholds(); // this phone's saved Sensitivity settings (or the defaults)
+      session = await startScreen();
     }
     if (cancelled || !session) return;
     setCurrentSessionId(session.sessionId);
     // A reload (or iOS tab eviction) now resumes this session instead of starting a new one.
     history.replaceState(null, '', `#/study/resume/${encodeURIComponent(session.sessionId)}`);
 
-    if (!(await sensorScreen(session))) return;
-    if (session.stage === 'setup' || session.stage === 'sensor') {
-      session.stage = 'practice';
-      save(session);
-    }
-    if (session.stage === 'practice') {
-      await practice(session);
+    if (!(await ensureSensors())) return;
+    session.sensor = motion.status();
+    session.thresholds = motion.thresholds;
+    save(session);
+
+    for (let i = session.blocks.length; i < session.order.length; i++) {
+      await runBlock(session, i);
       if (cancelled) return;
-      session.stage = 'blocks';
-      save(session);
-    }
-    if (session.stage === 'blocks') {
-      const pending = session.blocks.find((b) => b.tlxPending);
-      if (pending) {
-        await askTlx(session, pending);
+      if (i < session.order.length - 1) {
+        await infoScreen({
+          title: `Block ${i + 1} of ${session.order.length} done`,
+          body: ['You can stop walking now. Take a short break.', 'Tap Continue when you are ready for the next block.'],
+        });
         if (cancelled) return;
       }
-      for (let i = session.blocks.length; i < session.order.length; i++) {
-        await runBlock(session, i);
-        if (cancelled) return;
-        if (i < session.order.length - 1) {
-          await infoScreen({ title: 'Short break', body: ['Take a breath. Tap Continue when you are ready for the next block.'] });
-          if (cancelled) return;
-        }
-      }
-      session.stage = 'survey';
-      save(session);
     }
-    if (session.stage === 'survey') {
-      session.preference = await preferenceForm(view);
-      if (cancelled) return;
-      session.stage = 'done';
-      session.status = 'complete';
-      session.completedAt = Date.now();
-      save(session);
-      setCurrentSessionId(null);
-    }
+    session.stage = 'done';
+    session.status = 'complete';
+    session.completedAt = Date.now();
+    save(session);
+    setCurrentSessionId(null);
     showDone(session);
   }
 

@@ -25,6 +25,21 @@ function append(el, children) {
   }
 }
 
+/** A row of toggle buttons (one pressed at a time): segmented([[value, label], …], onChange, initial). */
+export function segmented(options, onChange, initial = null) {
+  let value = initial;
+  const btns = options.map(([v, label]) => h('button', {
+    type: 'button',
+    'aria-pressed': String(v === value),
+    onclick: () => {
+      value = v;
+      btns.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i][0] === v)));
+      onChange(v);
+    },
+  }, label));
+  return h('div', { class: 'seg' }, btns);
+}
+
 export function clear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
   return el;
