@@ -195,11 +195,11 @@ export function renderStudy(view, ctx, params = {}) {
 
   async function calibrationResult(cal) {
     const body = h('dl', { class: 'kv' },
-      h('dt', {}, 'Standing σ'), h('dd', {}, `${cal.stillSigma ?? '–'} m/s²`),
-      h('dt', {}, 'Walking σ'), h('dd', {}, `${cal.walkSigma ?? '–'} m/s²`),
-      h('dt', {}, 'Walking cadence'), h('dd', {}, cal.walkCadence ? `${Math.round(cal.walkCadence * 60)} steps/min` : '–'),
-      h('dt', {}, 'Enter threshold'), h('dd', {}, String(cal.enterSigma)),
-      h('dt', {}, 'Exit threshold'), h('dd', {}, String(cal.exitSigma)));
+      h('dt', {}, 'Movement standing'), h('dd', {}, String(cal.stillSigma ?? '–')),
+      h('dt', {}, 'Movement walking'), h('dd', {}, String(cal.walkSigma ?? '–')),
+      h('dt', {}, 'Walking step rate'), h('dd', {}, cal.walkCadence ? `${Math.round(cal.walkCadence * 60)} steps/min` : '–'),
+      h('dt', {}, 'Walk threshold'), h('dd', {}, String(cal.enterSigma)),
+      h('dt', {}, 'Stop threshold'), h('dd', {}, String(cal.exitSigma)));
     clear(view);
     return new Promise((resolve) => {
       view.append(h('div', { class: 'page' },
@@ -236,10 +236,10 @@ export function renderStudy(view, ctx, params = {}) {
           const st = motion.status();
           clear(kv).append(
             h('dt', {}, 'Source'), h('dd', {}, st.source === 'device' ? 'Phone sensors' : st.source === 'sim' ? 'SIMULATED (desktop testing)' : 'No data yet'),
-            h('dt', {}, 'Rate'), h('dd', {}, `${st.rateHz} Hz`),
+            h('dt', {}, 'Readings'), h('dd', {}, `${st.rateHz} per second`),
             h('dt', {}, 'Detector'), h('dd', {}, st.state),
-            h('dt', {}, 'σ now'), h('dd', {}, motion.features.sigma.toFixed(2)),
-            h('dt', {}, 'Thresholds'), h('dd', {}, `enter ${st.thresholds.enterSigma} · exit ${st.thresholds.exitSigma}`),
+            h('dt', {}, 'Movement now'), h('dd', {}, motion.features.sigma.toFixed(2)),
+            h('dt', {}, 'Thresholds'), h('dd', {}, `walk ${st.thresholds.enterSigma} · stop ${st.thresholds.exitSigma}`),
             h('dt', {}, 'Delays'), h('dd', {}, `turn-on ${st.thresholds.enterHoldSec} s · turn-off ${st.thresholds.exitHoldSec} s`),
             h('dt', {}, 'Calibrated'), h('dd', {}, session.calibration ? 'yes' : 'no'));
           cont.disabled = st.source === 'none';

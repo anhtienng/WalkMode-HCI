@@ -19,7 +19,7 @@ export function renderHome(view, { motion }) {
     title.textContent = st.source === 'device' ? 'Motion sensors active' : st.source === 'sim' ? 'Simulated sensor (desktop)' : 'Motion sensors not active';
     detail.textContent = st.source === 'none'
       ? (motion.needsPermission() ? 'Tap Enable to allow motion access.' : (location.protocol !== 'https:' && location.hostname !== 'localhost' ? 'Motion sensors require HTTPS.' : 'Waiting for sensor data…'))
-      : `${st.rateHz} Hz · detector: ${st.state}${st.source === 'sim' ? ' · press W to toggle walking' : ''}`;
+      : `${st.rateHz} readings/s · detector: ${st.state}${st.source === 'sim' ? ' · press W to toggle walking' : ''}`;
     enableBtn.hidden = !(motion.needsPermission() && motion.permission !== 'granted');
     simBtn.hidden = !(st.source === 'none' && !isCoarsePointer());
   };

@@ -4,6 +4,7 @@ import { CONFIG } from './config.js';
 import { h, clear } from './util.js';
 
 const SPAN_S = 10;
+const SOURCE_LABEL = { device: 'Phone sensor', sim: 'Simulated', none: 'No data yet' };
 
 export function renderMonitor(view, { motion }) {
   clear(view);
@@ -13,10 +14,10 @@ export function renderMonitor(view, { motion }) {
   const pts = []; // {t, d, sigma, walking}
 
   const th = motion.thresholds;
-  const secs = (v) => `${Number(v).toFixed(1)} s`;
+  const secs = (v) => `${Number(v).toFixed(1)}\u00a0s`;
   const sliders = {
-    enterSigma: slider('Enter σ', 0.1, 3, 0.05, th.enterSigma, (v) => motion.setThresholds({ enterSigma: v })),
-    exitSigma: slider('Exit σ', 0.05, 2, 0.05, th.exitSigma, (v) => motion.setThresholds({ exitSigma: v })),
+    enterSigma: slider('Walk threshold', 0.1, 3, 0.05, th.enterSigma, (v) => motion.setThresholds({ enterSigma: v })),
+    exitSigma: slider('Stop threshold', 0.05, 2, 0.05, th.exitSigma, (v) => motion.setThresholds({ exitSigma: v })),
     enterHoldSec: slider('Turn-on delay', 0, 3, 0.1, th.enterHoldSec, (v) => motion.setThresholds({ enterHoldSec: v }), secs),
     exitHoldSec: slider('Turn-off delay', 0, 5, 0.1, th.exitHoldSec, (v) => motion.setThresholds({ exitHoldSec: v }), secs),
   };
@@ -25,13 +26,15 @@ export function renderMonitor(view, { motion }) {
 
   const simRow = h('div', { class: 'row' });
   const drawSim = () => {
-    clear(simRow).append(
+    // filter: the DOM's own append() would print a null as the text "null"
+    clear(simRow).append(...[
       motion.needsPermission() && motion.permission !== 'granted'
         ? h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => motion.requestPermission() }, 'Enable motion sensors') : null,
       h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { motion.enableSim(!motion.sim.enabled); drawSim(); } },
         motion.sim.enabled ? 'Stop simulation' : 'Simulate'),
       motion.sim.enabled ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { motion.toggleSimWalking(); drawSim(); } },
-        motion.sim.walking ? 'Sim: walking (W)' : 'Sim: still (W)') : null);
+        motion.sim.walking ? 'Sim: walking (W)' : 'Sim: still (W)') : null,
+    ].filter(Boolean));
   };
   drawSim();
 
@@ -51,11 +54,12 @@ export function renderMonitor(view, { motion }) {
           saved.textContent = 'Reset to defaults.';
         } }, 'Reset'),
         saved),
-      h('p', { class: 'small' }, 'Enter / Exit σ: how much movement counts as walking, and how little as standing still. ' +
+      h('p', { class: 'small' }, 'Walk threshold: how much movement counts as walking. Lower it if walking isn’t detected; raise it if the layout switches while you stand. ' +
+        'Stop threshold: how little movement counts as standing still. ' +
         'Turn-on / Turn-off delay: how long walking or stillness must last before the layout switches. ' +
         'Recognising steps adds about 1–1.5 s. Shorter delays switch faster; longer ones ride out brief stops.'),
-      h('p', { class: 'small' }, `Defaults: enter ${d.enterSigma}, exit ${d.exitSigma}, turn-on ${d.enterHoldSec} s, turn-off ${d.exitHoldSec} s. ` +
-        "A study session's calibration replaces the two σ values for that participant; the delays saved here apply to every session on this phone.")),
+      h('p', { class: 'small' }, `Defaults: walk ${d.enterSigma}, stop ${d.exitSigma}, turn-on ${d.enterHoldSec}\u00a0s, turn-off ${d.exitHoldSec}\u00a0s. ` +
+        "A study session's calibration replaces the two thresholds for that participant; the delays saved here apply to every session on this phone.")),
     h('div', { class: 'card stack' }, h('strong', {}, 'Source'), simRow)));
 
   const offSample = motion.on('sample', (s) => {
@@ -75,12 +79,15 @@ export function renderMonitor(view, { motion }) {
     if (ts - lastKv > 250) {
       lastKv = ts;
       const st = motion.status();
+      const p = motion.detector.p;
+      // Below the stop threshold the detector ignores step rhythm (the "steps" are hand tremor), so don't show it.
+      const moving = f.sigma >= p.exitSigma;
       clear(kv).append(
-        h('dt', {}, 'Source'), h('dd', {}, `${st.source} · ${st.rateHz} Hz`),
-        h('dt', {}, 'σ (window)'), h('dd', {}, `${f.sigma.toFixed(3)} m/s²`),
-        h('dt', {}, 'Cadence'), h('dd', {}, f.cadence ? `${f.cadence.toFixed(2)} Hz · ${Math.round(f.cadence * 60)} steps/min` : '–'),
-        h('dt', {}, 'Rhythm CV'), h('dd', {}, f.cv === null ? '–' : f.cv.toFixed(2)),
-        h('dt', {}, 'Peaks'), h('dd', {}, String(f.peaks)));
+        h('dt', {}, 'Source'), h('dd', {}, `${SOURCE_LABEL[st.source] ?? st.source} · ${st.rateHz} readings/s`),
+        h('dt', {}, 'Movement'), h('dd', {}, f.sigma.toFixed(2)),
+        h('dt', {}, 'Step rate'), h('dd', {}, moving && f.cadence ? `${Math.round(f.cadence * 60)} steps/min` : '–'),
+        h('dt', {}, 'Step rhythm'), h('dd', {}, moving && f.cv !== null ? (f.cv <= p.maxIntervalCV ? 'steady' : 'uneven') : '–'),
+        h('dt', {}, `Steps in last ${p.windowSec}\u00a0s`), h('dd', {}, moving ? String(f.peaks) : '–'));
     }
     plot(canvas, pts, motion.thresholds);
   };
@@ -158,7 +165,7 @@ function plot(canvas, pts, th) {
 
   ctx.fillStyle = col('--muted');
   ctx.font = '11px system-ui, sans-serif';
-  ctx.fillText('dynamic |a| (±4 m/s²)', 6, 14);
+  ctx.fillText('Phone shake', 6, 14);
   ctx.fillStyle = col('--accent');
-  ctx.fillText('σ  · dashed: enter / exit', 6, ySig(2) - 4);
+  ctx.fillText('Movement · dashed: walk / stop thresholds', 6, ySig(2) - 4);
 }

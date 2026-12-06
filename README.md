@@ -151,15 +151,15 @@ The default **touch-idle** policy defers a layout change while a finger is down 
 
 ### Configuration
 
-Everything tunable is in `js/config.js`: sizes, detector thresholds, trial counts, timeouts and the switch policy. The detector's **Sensitivity** can also be adjusted live in **Sensor monitor** and saved per device: the *Enter σ* / *Exit σ* thresholds and the *Turn-on* / *Turn-off delay* (the hold times). Calibration replaces only the two σ values; every session records all four values it ran with in `thresholds`.
+Everything tunable is in `js/config.js`: sizes, detector thresholds, trial counts, timeouts and the switch policy. The detector's **Sensitivity** can also be adjusted live in **Sensor monitor** and saved per device: the *Walk* / *Stop threshold* (θ_in / θ_out on σ, shown as "Movement") and the *Turn-on* / *Turn-off delay* (the hold times). Calibration replaces only the two thresholds; every session records all four values it ran with in `thresholds`.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | "Motion sensors not active" on a phone | The page must be HTTPS (GitHub Pages). On iPhone, tap **Enable** → Allow. If you tapped Deny, close the tab or app and reopen it. On Android Chrome, check Site settings → Motion sensors. |
-| Walking is not detected | Open **Sensor monitor** while walking. If σ stays below the dashed *enter* line, lower the threshold (or calibrate in the study flow). |
-| The layout switches while standing | Raise *Enter σ*, or calibrate. |
+| Walking is not detected | Open **Sensor monitor** while walking. If the blue *Movement* line stays below the dashed walk-threshold line, lower *Walk threshold* (or calibrate in the study flow). |
+| The layout switches while standing | Raise *Walk threshold*, or calibrate. |
 | The layout reacts too slowly | Lower *Turn-on delay* or *Turn-off delay* in **Sensor monitor**. About 1–1.5 s of step recognition comes on top of each delay. |
 | The layout switches back at every short stop | Raise *Turn-off delay*. |
 | Exported file not found on iPhone | Use **Share files → Save to Files** or AirDrop, or **Copy JSON** and paste it into a note. |

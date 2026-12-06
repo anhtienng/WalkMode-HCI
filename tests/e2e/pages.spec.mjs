@@ -90,7 +90,12 @@ test('Home, Demo, Sensor monitor and Sessions pages', async ({ page }, testInfo)
     await link(/^Sensor monitor/).tap();
     await expect(page.getByRole('heading', { name: 'Sensor monitor' })).toBeVisible();
     await expect(page.locator('.big-state')).toHaveText('Stationary');
-    await expect(page.locator('.kv dd').first()).toHaveText(/^sim · \d+ Hz$/);
+    await expect(page.locator('.kv dd').first()).toHaveText(/^Simulated · \d+ readings\/s$/);
+    // plain-language labels, and no "null" from empty slots in the Source card
+    await expect(page.locator('.page')).not.toContainText('σ');
+    await expect(page.locator('.slider-row').nth(0)).toContainText('Walk threshold');
+    await expect(page.locator('.slider-row').nth(1)).toContainText('Stop threshold');
+    await expect(page.locator('.card', { has: page.locator('strong', { hasText: /^Source$/ }) })).not.toContainText('null');
     // the plot is drawn
     await expect.poll(() => page.locator('canvas').evaluate((c) => {
       const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
