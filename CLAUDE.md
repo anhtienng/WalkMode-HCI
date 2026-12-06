@@ -4,7 +4,7 @@ HCI class project (Stony Brook). The README covers usage; this file records stat
 
 ## What this is
 - A static mobile web app (vanilla ES modules, **no build step, no dependencies, no server**) that detects walking from `devicemotion` and switches `<html data-mode>` to enlarge touch targets.
-- A built-in within-subjects study: **Standard vs WalkMode, both while walking** (2 blocks, order AB/BA by participant number, 4 targets per task), analysed with one paired t-test per measure. Simplified on 2026-12-05 at the user's request: no setup or demographic questions (the participant ID is assigned automatically), no calibration, no practice, no standing blocks, no NASA-TLX or preference questionnaire. Don't add any of these back without asking.
+- A built-in within-subjects study: **Standard vs WalkMode, both while walking** (2 blocks, order AB/BA by participant number; each block is 4 trials of the contacts task only, `CONFIG.studyTasks`; the Demo page keeps all three tasks), analysed with one paired t-test per measure. Simplified on 2026-12-05 at the user's request: no setup or demographic questions (the participant ID is assigned automatically), no calibration, no practice, no standing blocks, no NASA-TLX or preference questionnaire. Don't add any of these back without asking.
 - A Python analysis pipeline.
 - An ACM `acmart` report draft.
 

@@ -63,8 +63,11 @@ export const CONFIG = {
     transitionMs: 200,    // documented here; the CSS transition itself is --anim in css/app.css
   },
 
-  // Trials per task per block, and per-task timeouts (s).
-  trials: { grid: 4, list: 4, nav: 4 },   // 4 targets per task: 12 per block
+  // Tasks in each study block, in order: only the contacts list ('list'). The Demo page offers all
+  // three ('grid' app launcher, 'list' contacts, 'nav' settings).
+  studyTasks: ['list'],
+  // Trials per task per block (study: 4 contacts per block), and per-task timeouts (s).
+  trials: { grid: 4, list: 4, nav: 4 },
   timeoutSec: { grid: 15, list: 20, nav: 25 },
   interTrialMs: 350,
   countdownSec: 3,

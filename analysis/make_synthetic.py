@@ -33,7 +33,7 @@ CONDITIONS = [
     {"code": "WM-WALK", "iface": "walkmode", "mobility": "walking"},
 ]
 SQUARE = [[0, 1], [1, 0]]  # same AB/BA square as js/latin.js (odd participants Standard first)
-TRIALS = {"grid": 4, "list": 4, "nav": 4}  # CONFIG.trials in js/config.js
+TRIALS = {"list": 4}  # CONFIG.studyTasks x CONFIG.trials in js/config.js: 4 contacts per block
 # detector settings in effect (js/config.js defaults; tunable on the Sensor monitor)
 THRESHOLDS = {"enterSigma": 0.6, "exitSigma": 0.35, "enterHoldSec": 0.3, "exitHoldSec": 1.0}
 APPS = ["Camera", "Photos", "Mail", "Maps", "Music", "Clock", "Notes", "Wallet", "Weather", "Phone",

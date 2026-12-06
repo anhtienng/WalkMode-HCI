@@ -1,7 +1,8 @@
 // Full study session, driven with real touch input:
 //   Start (participant ID assigned automatically) → block 1 → break → block 2 → export,
 // both blocks while walking (simulated sensor), Standard and WalkMode in counterbalanced order.
-// It includes deliberate wrong taps, gap/label taps, a list scroll, a held finger during a layout
+// Each block is the contacts task only (CONFIG.studyTasks). It includes deliberate wrong taps, gap and
+// section-header taps, a list scroll, a tap on the app header, a held finger during a layout
 // change, a block restart, a skipped trial, a reload in the middle of a block and a reload on the
 // break screen. The exported JSON is then checked against what was actually done and run through
 // analyze.py.
@@ -19,30 +20,22 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PID = 'P01';
 const ORDER = ['STD-WALK', 'WM-WALK'];
 const COND_TEXT = { 'STD-WALK': ['Standard', 'Walking'], 'WM-WALK': ['WalkMode', 'Walking'] };
-const TRIALS = CONFIG.trials; // 4 per task
-const TASKS = ['grid', 'list', 'nav'];
+const TRIALS = CONFIG.trials;
+const TASKS = CONFIG.studyTasks; // ['list']: 4 contacts per block
 const PER_BLOCK = TASKS.reduce((n, t) => n + TRIALS[t], 0);
 // Write the report figures only when asked (npm run screenshots), and only from the iPhone 14 WebKit run.
 const SAVE_REPORT_SHOTS = process.env.E2E_SAVE_SCREENSHOTS === '1';
 
-/** What to do in each trial, besides tapping the right target. Block 1 (index 1) is WalkMode. */
+/** What to do in each contacts trial, besides tapping the right contact. Block 1 (index 1) is WalkMode. */
 function plan(block, attempt, task, trial) {
+  if (task !== 'list') throw new Error(`unexpected study task ${task}`);
+  if (block === 0 && attempt === 0 && trial === 2) return ['restart'];
+  if (block === 1 && attempt === 0 && trial === 2) return ['reload'];
   const k = [];
-  if (task === 'grid') {
-    if (block === 0 && attempt === 0 && trial === 2) return ['restart'];
-    if (trial === 0) k.push('shot', 'gap', 'wrong');
-    if (trial === 2) k.push('wrong');
-    if (block === 1 && trial === 3) k.push('chrome');
-    if (block === 0 && trial === 3) k.push('skip');
-  }
-  if (task === 'list') {
-    if (block === 1 && attempt === 0 && trial === 2) return ['reload'];
-    if (trial === 0) k.push('shot', 'scroll', 'header', 'wrong', 'gap');
-  }
-  if (task === 'nav') {
-    if (trial === 0) k.push('shot', ...(block === 1 ? ['hold'] : []), 'wrong-cat', 'label', 'wrong-toggle');
-    if (trial === 1) k.push('gap');
-  }
+  if (trial === 0) k.push('shot', 'scroll', 'header', 'wrong', 'gap');
+  if (trial === 1) k.push(...(block === 1 && attempt === 1 ? ['hold'] : []), 'wrong');
+  if (block === 1 && trial === 3) k.push('chrome');
+  if (block === 0 && trial === 3) k.push('skip');
   return k;
 }
 
@@ -59,7 +52,6 @@ class Walkthrough {
     this.seq = 0;
     this.seqBase = 0;
     this.trialModes = [];      // live check of data-mode at each trial start
-    this.gridFit = [];         // walking-mode grid fit, measured on screen
     this.dialogs = [];
     this.notes = [];
     this.shotsDir = testInfo.outputPath('screenshots');
@@ -225,51 +217,18 @@ class Walkthrough {
     return pt;
   }
 
-  async gridTrial(kinds) {
-    const p = this.page;
-    const name = (await p.locator('.prompt-text b').textContent()).trim();
-    const area = p.locator('.task-area');
-    const right = p.locator(`.app-tile[aria-label="${name}"]`);
-    if (kinds.includes('shot')) {
-      if (this.cond === 'WM-WALK') {
-        const fit = await area.evaluate((a) => ({ scrollH: a.scrollHeight, clientH: a.clientHeight }));
-        this.gridFit.push({ attempt: this.attempt, ...fit, fits: fit.scrollH <= fit.clientH + 1 });
-      }
-      await this.shot('grid');
-    }
-    if (kinds.includes('chrome')) {
-      await H.tapEl(p, p.locator('.appbar-title'));
-      this.exp('chrome');
-      await H.pause(p, 200);
-    }
-    if (kinds.includes('gap')) {
-      const g = await this.gapPoint('.app-tile', '.task-area', 'x');
-      await H.tapPoint(p, g.x, g.y);
-      this.exp('miss');
-      await H.pause(p, 250);
-    }
-    if (kinds.includes('wrong')) {
-      const id = await this.visibleTarget('.app-tile', '.task-area', `app-${name.toLowerCase()}`);
-      await H.tapEl(p, p.locator(`[data-target="${id}"] .app-icon`));
-      this.exp('selection_error');
-      await H.pause(p, 350);
-    }
-    if (kinds.includes('skip')) {
-      await H.tapEl(p, this.btn('Skip trial'));
-      this.exp('chrome');
-      return;
-    }
-    await H.scrollIntoViewByTouch(p, right, area);
-    await H.tapEl(p, right.locator('.app-icon'));
-    this.exp('hit');
-  }
-
   async listTrial(kinds) {
     const p = this.page;
     const name = (await p.locator('.prompt-text b').textContent()).trim();
     const area = p.locator('.task-area');
     const right = p.locator(`[data-target="c-${H.slug(name)}"]`);
     if (kinds.includes('shot')) await this.shot('list');
+    if (kinds.includes('hold')) await this.holdFingerDuringSwitch();
+    if (kinds.includes('chrome')) {
+      await H.tapEl(p, p.locator('.appbar-title'));
+      this.exp('chrome');
+      await H.pause(p, 200);
+    }
     if (kinds.includes('scroll')) {
       // A drag that starts on a contact scrolls the list; it is not a tap on that contact.
       const id = await this.visibleTarget('.contact-row', '.task-area', null, { lowerHalf: true });
@@ -307,65 +266,13 @@ class Walkthrough {
       this.exp('miss');
       await H.pause(p, 250);
     }
+    if (kinds.includes('skip')) {
+      await H.tapEl(p, this.btn('Skip trial'));
+      this.exp('chrome');
+      return;
+    }
     await H.scrollIntoViewByTouch(p, right, area, { topInset: 30 }); // clear of the sticky letter header
     await H.tapEl(p, right);
-    this.exp('hit');
-  }
-
-  async navTrial(kinds) {
-    const p = this.page;
-    const catName = (await p.locator('.prompt-text span').first().textContent()).replace(/\s*›\s*$/, '');
-    const item = (await p.locator('.prompt-text b').textContent()).trim();
-    const settings = p.locator('.settings');
-    const catRow = (n) => p.locator('button.set-row').filter({ has: p.getByText(n, { exact: true }) });
-    const title = p.locator('.settings-title');
-    if (kinds.includes('shot')) await this.shot('nav');
-    if (kinds.includes('hold')) await this.holdFingerDuringSwitch();
-    if (kinds.includes('gap')) {
-      const g = await this.gapPoint('button.set-row', '.settings', 'y');
-      await H.tapPoint(p, g.x, g.y);
-      this.exp('miss');
-      await H.pause(p, 250);
-    }
-    if (kinds.includes('wrong-cat')) {
-      const wrongId = await this.visibleTarget('button.set-row', '.settings', await catRow(catName).getAttribute('data-target'));
-      const wrong = p.locator(`[data-target="${wrongId}"]`);
-      const wrongName = (await wrong.textContent()).trim();
-      await H.tapEl(p, wrong);
-      this.exp('selection_error');
-      await expect(title).toHaveText(wrongName);
-      await H.pause(p, 300);
-      await H.tapEl(p, p.locator('.back-btn'));
-      this.exp('hit'); // on a wrong page the back button is the right target
-      await expect(title).toHaveText('Settings');
-      await H.pause(p, 300);
-    }
-    await H.scrollIntoViewByTouch(p, catRow(catName), settings);
-    await H.tapEl(p, catRow(catName));
-    this.exp('hit');
-    await expect(title).toHaveText(catName);
-    if (kinds.includes('shot')) await this.shot('nav-toggles');
-    const sw = p.locator(`button.switch[aria-label="${item}"]`);
-    if (kinds.includes('label')) {
-      const label = p.locator('.toggle-row', { has: sw }).locator('.set-label');
-      await H.scrollIntoViewByTouch(p, label, settings);
-      const hit = await (async () => { const b = await label.boundingBox(); return H.hitTest(p, b.x + 10, b.y + b.height / 2); })();
-      expect(hit.target).toBeNull();
-      await H.tapEl(p, label, 0.05);
-      this.exp('miss');
-      await H.pause(p, 250);
-    }
-    if (kinds.includes('wrong-toggle')) {
-      const id = await this.visibleTarget('button.switch', '.settings', await sw.getAttribute('data-target'));
-      const other = p.locator(`[data-target="${id}"]`);
-      const before = await other.getAttribute('aria-checked');
-      await H.tapEl(p, other);
-      this.exp('selection_error');
-      await expect(other).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
-      await H.pause(p, 300);
-    }
-    await H.scrollIntoViewByTouch(p, sw, settings);
-    await H.tapEl(p, sw);
     this.exp('hit');
   }
 
@@ -376,7 +283,7 @@ class Walkthrough {
   async holdFingerDuringSwitch() {
     const p = this.page;
     await H.waitForMode(p, 'walking');
-    const id = await this.visibleTarget('button.set-row', '.settings', null);
+    const id = await this.visibleTarget('.contact-row', '.task-area', null);
     const b = await p.locator(`[data-target="${id}"]`).boundingBox();
     const lift = await H.fingerDown(p, b.x + b.width / 2, b.y + b.height / 2);
     await p.evaluate(() => window.walkmode.motion.setSimWalking(false));
@@ -477,11 +384,11 @@ test('full study session with touch input', async ({ page, context }, testInfo) 
       if (code === 'WM-WALK') {
         expect(toWalking.length + (b.modeTimeline[0].mode === 'walking' ? 1 : 0)).toBeGreaterThan(0);
         expect(b.trials.filter((t) => t.modeAtStart !== 'walking'), 'WalkMode trials that started in the standard layout').toEqual([]);
-        expect(b.trials.filter((t) => t.task === 'grid').every((t) => t.layout.target === 64 && t.layout.cols === 4)).toBe(true);
+        expect(b.trials.every((t) => t.layout.rowH === 64), 'WalkMode contact rows are 64 px').toBe(true);
       } else {
         expect(toWalking, `${code}: no switch to walking`).toEqual([]);
         expect(b.modeTimeline[0].mode).toBe('standard');
-        expect(b.trials.every((t) => t.modeAtStart === 'standard' && t.modeAtEnd === 'standard' && t.layout.target === 40)).toBe(true);
+        expect(b.trials.every((t) => t.modeAtStart === 'standard' && t.modeAtEnd === 'standard' && t.layout.rowH === 44)).toBe(true);
         expect(b.taps.every((t) => t.mode === 'standard')).toBe(true);
       }
     }
@@ -493,24 +400,13 @@ test('full study session with touch input', async ({ page, context }, testInfo) 
     expect(early, 'detector-driven change within 700 ms of a touch').toEqual([]);
   });
 
-  await test.step('walking-mode app grid fits the screen', () => {
-    expect(w.gridFit.length).toBeGreaterThan(0);
-    const wmGrid = s.blocks[1].trials.filter((t) => t.task === 'grid');
-    if (w.iphone14) {
-      expect(w.gridFit.every((g) => g.fits), JSON.stringify(w.gridFit)).toBe(true);
-      expect(wmGrid.every((t) => t.extra.gridOverflow === false)).toBe(true);
-    } else {
-      testInfo.annotations.push({ type: 'grid', description: `small screen walking grid: ${JSON.stringify(w.gridFit)}` });
-    }
-  });
-
   await test.step('reloads resume without losing finished blocks', () => {
     // Block 2 was reloaded mid-way (and restarted with fresh stimuli); Chromium also reloaded on the break screen.
     expect(probe.loads).toBeGreaterThanOrEqual(w.reloadedOnBreak ? 3 : 2); // more if a load hit a dev-server reset
     expect(w.dialogs.filter((d) => d === 'beforeunload').length).toBeGreaterThan(0);
     const aborted = s.abortedBlocks.find((b) => b.reason === 'resumed');
     expect(aborted.index).toBe(1);
-    expect(aborted.trials.length).toBe(TRIALS.grid + 2); // all grid trials + 2 contacts before the reload
+    expect(aborted.trials.length).toBe(2); // 2 contacts finished before the reload
     const firstTarget = (b) => b.trials[0].target;
     expect(firstTarget(aborted) === firstTarget(s.blocks[1]) && aborted.trials[1].target === s.blocks[1].trials[1].target).toBe(false);
   });
@@ -558,7 +454,7 @@ test('full study session with touch input', async ({ page, context }, testInfo) 
 
   fs.writeFileSync(testInfo.outputPath('walkthrough.json'), JSON.stringify({
     project: testInfo.project.name, expected: Object.fromEntries(w.expected), trialModes: w.trialModes,
-    gridFit: w.gridFit, hold: w.holdResult, dialogs: w.dialogs, probe, warnings: issues.warnings, infra: issues.infra,
+    hold: w.holdResult, dialogs: w.dialogs, probe, warnings: issues.warnings, infra: issues.infra,
   }, null, 1));
   if (issues.infra.length) testInfo.annotations.push({ type: 'dev-server', description: `${issues.infra.length} connection resets (retried)` });
   expect(issues.errors, 'console errors').toEqual([]);

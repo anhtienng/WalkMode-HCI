@@ -1,6 +1,6 @@
 # WalkMode study protocol
 
-Experimenter guide for running one session (~10 min per participant).
+Experimenter guide for running one session (~5 min per participant).
 
 ## 1. Design at a glance
 
@@ -8,7 +8,7 @@ Experimenter guide for running one session (~10 min per participant).
 |---|---|
 | Design | Within-subjects, two conditions, **both while walking**: **Standard** interface vs **WalkMode** |
 | Order | Counterbalanced (AB/BA), assigned automatically from the participant ID: odd numbers Standard first, even numbers WalkMode first |
-| Tasks per block | App launcher × 4, Contacts × 4, Settings × 4 = 12 trials |
+| Task per block | Contacts × 4: find and tap the named contact in a scrolling list (no app launcher, no settings) |
 | Measures | Completion time, selection errors, missed taps (per trial), detector logs |
 | Analysis | One paired t-test per measure, WalkMode vs Standard (Holm-corrected over the three measures) |
 | Sample | An even number (e.g. 12 or 16) so both orders are used equally |
@@ -44,7 +44,7 @@ Say the quoted text more or less as written so every participant hears the same 
 
 ### 4.1 Welcome and consent (~2 min)
 
-> "Thanks for coming. Today you'll do short tapping tasks on a phone while walking down this corridor, twice: once with each of two versions of an interface. We are testing the interfaces, not you. Tell me at any time if you want to stop. I'll walk behind you for safety."
+> "Thanks for coming. Today you'll find and tap names in a phone's contact list while walking down this corridor, twice: once with each of two versions of an interface. We are testing the interfaces, not you. Tell me at any time if you want to stop. I'll walk behind you for safety."
 
 Get signed consent.
 
@@ -55,7 +55,7 @@ Get signed consent.
 
 > "Hold the phone in your dominant hand and use only your thumb. Work at a natural pace: try to be accurate, but don't slow down artificially."
 
-### 4.3 Blocks (2 × ~2–3 min)
+### 4.3 Blocks (2 × ~1 min)
 
 For each block the app shows the condition, for example **WalkMode · Walking**, and the participant starts walking first, then taps **Start block**.
 
@@ -66,7 +66,7 @@ For each block the app shows the condition, for example **WalkMode · Walking**,
 - **Standard block:**
   > "In this block the layout stays the same."
 
-Each block has the same three tasks with 4 targets each. Each task starts with a short instruction screen and a **Start** button.
+Each block is the contacts task: 4 names to find and tap in a scrolling list. It starts with a short instruction screen and a **Start** button.
 
 During the blocks, walk 1–2 m behind the participant on their non-dominant side. Watch for obstacles and people.
 

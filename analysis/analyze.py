@@ -318,8 +318,8 @@ def data_stats(T: dict[str, pd.DataFrame]) -> dict:
 
 
 def tap_accuracy(taps: pd.DataFrame) -> dict:
-    """Share of app-launcher taps that landed inside the intended target, per condition."""
-    t = taps[(taps.task == "grid") & taps.dx.notna() & taps.w.notna() & taps.h.notna()]
+    """Share of taps (all study tasks; now the contacts list) that landed inside the intended target, per condition."""
+    t = taps[taps.dx.notna() & taps.w.notna() & taps.h.notna()]
     out = {}
     for (iface, mob), g in t.groupby(["iface", "mobility"]):
         inside = ((g.dx / g.w).abs() <= 0.5) & ((g.dy / g.h).abs() <= 0.5)
@@ -373,14 +373,15 @@ def fig_main(agg, outdir):
 
 
 def fig_tasks(agg_task, outdir):
-    fig, axes = plt.subplots(2, 3, figsize=(7.0, 3.8))
-    for col, task in enumerate(("grid", "list", "nav")):
+    """Per-task panels; only drawn when the study has more than one task (it now has only the contacts list)."""
+    tasks = [t for t in TASK_LABEL if (agg_task.task == t).any()]
+    if len(tasks) < 2:
+        return
+    fig, axes = plt.subplots(2, len(tasks), figsize=(2.35 * len(tasks), 3.8), squeeze=False)
+    for col, task in enumerate(tasks):
         a = agg_task[agg_task.task == task]
         for row, (dv, label, log) in enumerate([("time_s", "Completion time (s)", True), ("errors", "Selection errors / trial", False)]):
             ax = axes[row, col]
-            if a.empty:
-                ax.set_visible(False)
-                continue
             paired_panel(ax, a, dv, log, TASK_LABEL[task] if row == 0 else "")
             if col == 0:
                 ax.set_ylabel(label)
@@ -389,7 +390,7 @@ def fig_tasks(agg_task, outdir):
 
 
 def fig_taps(taps, outdir):
-    t = taps[(taps.task == "grid") & taps.dx.notna() & taps.w.notna()].copy()
+    t = taps[taps.dx.notna() & taps.w.notna()].copy()
     if t.empty:
         return
     t["nx"] = t.dx / t.w
@@ -579,11 +580,11 @@ def write_outputs(res: dict, synthetic: bool, n: int, adir: Path, rdir: Path):
     acc = res.get("tap_accuracy", {})
     M += ["", "## Errors and missed taps", ""]
     if acc:
-        M.append("- App-launcher taps inside the intended target: " +
+        M.append("- Taps inside the intended target: " +
                  "; ".join(f"{c} {v['insidePct']:.0f}% of {v['taps']}" for c, v in acc.items()))
     tc = res.get("task_time_walking", {})
-    M += ["", "## Completion time by task", ""]
-    if tc:
+    if len(tc) > 1:  # with one task (the contacts list) this repeats the completion-time test above
+        M += ["", "## Completion time by task", ""]
         M.append("- WalkMode vs Standard completion time by task: " +
                  "; ".join(f"{TASK_LABEL[t]} {v['changePct']:+.0f}% (ratio {v['ratio']:.2f}, t({v['n'] - 1}) = {t_str(v['t'])}, "
                            f"p {p_plain(v['p'])} uncorrected)" for t, v in tc.items()))

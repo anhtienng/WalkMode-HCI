@@ -1,5 +1,5 @@
 // Study flow: start (participant ID assigned automatically) → sensor check only if no motion data →
-// 2 counterbalanced walking blocks, Standard and WalkMode (intro, countdown, grid/list/nav tasks) → export.
+// 2 counterbalanced walking blocks, Standard and WalkMode (intro, countdown, CONFIG.studyTasks: the contacts list) → export.
 
 import { CONFIG, CONDITIONS, IFACE_LABEL, MOBILITY_LABEL } from './config.js';
 import { rowForParticipant, orderForRow, participantNumber } from './latin.js';
@@ -14,7 +14,7 @@ import { createNavTask } from './tasks/nav.js';
 import { exportPanel } from './sessions.js';
 
 export const TASKS = { grid: createGridTask, list: createListTask, nav: createNavTask };
-export const TASK_ORDER = ['grid', 'list', 'nav'];
+const TASK_ORDER = CONFIG.studyTasks;
 const TASK_INFO = {
   grid: { name: 'App launcher', how: 'Tap the app named at the top of the screen.' },
   list: { name: 'Contacts', how: 'Scroll the list and tap the contact named at the top.' },
@@ -72,7 +72,7 @@ export function renderStudy(view, ctx, params = {}) {
     clear(view);
     const btn = h('button', { class: 'btn btn-primary', type: 'button', style: { minWidth: '200px', minHeight: '56px' } }, 'Start');
     view.append(h('div', { class: 'center-screen' },
-      h('p', { class: 'small' }, `Task ${k + 1} of ${total}${sub ? ' · ' + sub : ''}`),
+      total > 1 ? h('p', { class: 'small' }, `Task ${k + 1} of ${total}${sub ? ' · ' + sub : ''}`) : null,
       h('h1', {}, TASK_INFO[taskId].name),
       h('p', { class: 'lead', style: { maxWidth: '320px' } }, TASK_INFO[taskId].how),
       btn));
@@ -138,7 +138,7 @@ export function renderStudy(view, ctx, params = {}) {
       }, { once: true });
       view.append(h('div', { class: 'page' },
         h('h1', {}, `Participant ${pid}`),
-        h('p', { class: 'lead' }, 'You will do three short tasks twice while walking, once with each interface:'),
+        h('p', { class: 'lead' }, `While walking, you will find and tap ${CONFIG.trials.list} names in a contact list, twice: once with each interface.`),
         h('ol', { class: 'lead' }, order.map((code) => h('li', {}, IFACE_LABEL[CONDITIONS.find((c) => c.code === code).iface]))),
         go));
     });

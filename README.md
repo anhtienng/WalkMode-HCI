@@ -44,7 +44,7 @@ Participant data is **not** in the repo (`data/` is git-ignored), so the public 
 
 Follow [`study/protocol.md`](study/protocol.md). In short:
 1. **New study session → Start.** No questions: the participant ID (P01, P02, …) is assigned automatically and sets the order (odd numbers Standard first, even WalkMode first). On iPhone, Start also asks for motion access.
-2. **Two walking blocks**, Standard and WalkMode. Each runs the app launcher, contacts and settings tasks with 4 targets each (12 trials), with a short break between the blocks.
+2. **Two walking blocks**, Standard and WalkMode, with a short break between them. Each block is the contacts task only: find and tap 4 named contacts in a scrolling list (`studyTasks` and `trials` in `js/config.js`; the Demo page still has all three tasks).
 3. **Export** from the Thank-you screen (share sheet, download, or copy).
 
 Data autosaves after every trial. If the page is closed, **Home → Resume** continues the session; an interrupted block restarts with fresh stimuli.

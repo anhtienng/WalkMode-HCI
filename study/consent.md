@@ -10,9 +10,9 @@
 This study compares two versions of a smartphone interface, one of which enlarges buttons automatically while you walk. We want to know which version is easier to use while walking.
 
 ## What you will do
-- Do short tapping tasks on a phone (choose an app, find a contact, change a setting) in two blocks of about 3 minutes, one with each version of the interface. Both blocks are done while walking at a normal pace along an indoor corridor.
+- Find and tap 4 names in a phone's contact list, twice (about 1 minute each time), once with each version of the interface. Both are done while walking at a normal pace along an indoor corridor.
 
-There are no questionnaires. The session takes about **10 minutes**.
+There are no questionnaires. The session takes about **5 minutes**.
 
 ## Risks and discomforts
 Using a phone while walking carries a small risk of bumping into something or tripping. To keep this risk low:
