@@ -67,6 +67,17 @@ test('stopping returns to stationary within 3 s', () => {
   assert.ok(latency < 3, `exit latency ${latency.toFixed(2)} s`);
 });
 
+test('turn-on and turn-off delays (hold times) shift switching by their own length', () => {
+  const at = (params) => {
+    const { events } = run([['still', 5], ['walking', 10], ['still', 12]], { seed: 13, params });
+    return { on: events.find((e) => e.state === 'walking').t, off: events.find((e) => e.state === 'stationary').t };
+  };
+  const fast = at({ enterHoldSec: 0, exitHoldSec: 0.5 });
+  const slow = at({ enterHoldSec: 2, exitHoldSec: 3.5 });
+  assert.ok(Math.abs(slow.on - fast.on - 2) < 0.25, `on shift ${(slow.on - fast.on).toFixed(2)} s`);
+  assert.ok(Math.abs(slow.off - fast.off - 3) < 0.25, `off shift ${(slow.off - fast.off).toFixed(2)} s`);
+});
+
 test('sensor gap resets filters without throwing', () => {
   const det = new WalkDetector();
   det.push(0, 0, 9.8, 0);

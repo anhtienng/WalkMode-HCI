@@ -12,9 +12,16 @@ export function renderMonitor(view, { motion }) {
   const kv = h('dl', { class: 'kv' });
   const pts = []; // {t, d, sigma, walking}
 
-  const enter = slider('Enter σ', 0.1, 3, 0.05, motion.thresholds.enterSigma, (v) => motion.setThresholds({ enterSigma: v }));
-  const exit = slider('Exit σ', 0.05, 2, 0.05, motion.thresholds.exitSigma, (v) => motion.setThresholds({ exitSigma: v }));
+  const th = motion.thresholds;
+  const secs = (v) => `${Number(v).toFixed(1)} s`;
+  const sliders = {
+    enterSigma: slider('Enter σ', 0.1, 3, 0.05, th.enterSigma, (v) => motion.setThresholds({ enterSigma: v })),
+    exitSigma: slider('Exit σ', 0.05, 2, 0.05, th.exitSigma, (v) => motion.setThresholds({ exitSigma: v })),
+    enterHoldSec: slider('Turn-on delay', 0, 3, 0.1, th.enterHoldSec, (v) => motion.setThresholds({ enterHoldSec: v }), secs),
+    exitHoldSec: slider('Turn-off delay', 0, 5, 0.1, th.exitHoldSec, (v) => motion.setThresholds({ exitHoldSec: v }), secs),
+  };
   const saved = h('span', { class: 'small' });
+  const d = CONFIG.detector;
 
   const simRow = h('div', { class: 'row' });
   const drawSim = () => {
@@ -34,13 +41,21 @@ export function renderMonitor(view, { motion }) {
     state, canvas,
     h('div', { class: 'card' }, kv),
     h('div', { class: 'card stack' },
-      h('strong', {}, 'Thresholds'),
-      enter.el, exit.el,
+      h('strong', {}, 'Sensitivity'),
+      ...Object.values(sliders).map((s) => s.el),
       h('div', { class: 'row' },
         h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { motion.setThresholds(motion.thresholds, true); saved.textContent = 'Saved on this device.'; } }, 'Save on this device'),
-        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { motion.resetThresholds(); enter.set(motion.thresholds.enterSigma); exit.set(motion.thresholds.exitSigma); saved.textContent = 'Reset to defaults.'; } }, 'Reset'),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => {
+          motion.resetThresholds();
+          for (const [k, s] of Object.entries(sliders)) s.set(motion.thresholds[k]);
+          saved.textContent = 'Reset to defaults.';
+        } }, 'Reset'),
         saved),
-      h('p', { class: 'small' }, `Defaults: enter ${CONFIG.detector.enterSigma}, exit ${CONFIG.detector.exitSigma}. Hold times: ${CONFIG.detector.enterHoldSec} s to switch on, ${CONFIG.detector.exitHoldSec} s to switch off. A study session's calibration overrides these for that participant.`)),
+      h('p', { class: 'small' }, 'Enter / Exit σ: how much movement counts as walking, and how little as standing still. ' +
+        'Turn-on / Turn-off delay: how long walking or stillness must last before the layout switches. ' +
+        'Recognising steps adds about 1–1.5 s. Shorter delays switch faster; longer ones ride out brief stops.'),
+      h('p', { class: 'small' }, `Defaults: enter ${d.enterSigma}, exit ${d.exitSigma}, turn-on ${d.enterHoldSec} s, turn-off ${d.exitHoldSec} s. ` +
+        "A study session's calibration replaces the two σ values for that participant; the delays saved here apply to every session on this phone.")),
     h('div', { class: 'card stack' }, h('strong', {}, 'Source'), simRow)));
 
   const offSample = motion.on('sample', (s) => {
@@ -74,15 +89,15 @@ export function renderMonitor(view, { motion }) {
   return () => { cancelAnimationFrame(raf); offSample(); offStatus(); };
 }
 
-function slider(label, min, max, step, value, onChange) {
-  const out = h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, Number(value).toFixed(2));
+function slider(label, min, max, step, value, onChange, fmt = (v) => Number(v).toFixed(2)) {
+  const out = h('span', { style: { fontVariantNumeric: 'tabular-nums' } }, fmt(value));
   const input = h('input', {
     type: 'range', min, max, step, value,
-    oninput: (e) => { const v = Number(e.target.value); out.textContent = v.toFixed(2); onChange(v); },
+    oninput: (e) => { const v = Number(e.target.value); out.textContent = fmt(v); onChange(v); },
   });
   return {
     el: h('label', { class: 'slider-row' }, h('span', {}, label), input, out),
-    set: (v) => { input.value = v; out.textContent = Number(v).toFixed(2); },
+    set: (v) => { input.value = v; out.textContent = fmt(v); },
   };
 }
 

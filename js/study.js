@@ -240,6 +240,7 @@ export function renderStudy(view, ctx, params = {}) {
             h('dt', {}, 'Detector'), h('dd', {}, st.state),
             h('dt', {}, 'σ now'), h('dd', {}, motion.features.sigma.toFixed(2)),
             h('dt', {}, 'Thresholds'), h('dd', {}, `enter ${st.thresholds.enterSigma} · exit ${st.thresholds.exitSigma}`),
+            h('dt', {}, 'Delays'), h('dd', {}, `turn-on ${st.thresholds.enterHoldSec} s · turn-off ${st.thresholds.exitHoldSec} s`),
             h('dt', {}, 'Calibrated'), h('dd', {}, session.calibration ? 'yes' : 'no'));
           cont.disabled = st.source === 'none';
           warn.hidden = st.source !== 'sim';

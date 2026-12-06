@@ -7,11 +7,15 @@ import { mulberry32 } from './rng.js';
 import { Emitter, store, now } from './util.js';
 
 const THRESH_KEY = 'walkmode:thresholds';
+// Detector settings that can be tuned on the Sensor monitor and saved on the device.
+// Calibration sets only the two σ thresholds; the hold times ("delays") stay as saved here.
+const TUNABLE = ['enterSigma', 'exitSigma', 'enterHoldSec', 'exitHoldSec'];
+const pick = (src, fallback = {}) => Object.fromEntries(TUNABLE.map((k) => [k, src[k] ?? fallback[k]]));
 
 class Motion extends Emitter {
   constructor() {
     super();
-    this.detector = new WalkDetector(store.get(THRESH_KEY, {}) || {});
+    this.detector = new WalkDetector(pick(store.get(THRESH_KEY, {}) || {}, CONFIG.detector));
     this.source = 'none'; // 'device' | 'sim' | 'none'
     this.permission = this.needsPermission() ? 'unknown' : 'not-required';
     this.listening = false;
@@ -26,7 +30,8 @@ class Motion extends Emitter {
   get supported() { return typeof window !== 'undefined' && 'DeviceMotionEvent' in window; }
   get state() { return this.detector.state; }
   get features() { return this.detector.features; }
-  get thresholds() { return { enterSigma: this.detector.p.enterSigma, exitSigma: this.detector.p.exitSigma }; }
+  /** σ thresholds and hold times in effect (recorded in sessions and blocks). */
+  get thresholds() { return pick(this.detector.p); }
 
   needsPermission() {
     return typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function';
@@ -130,29 +135,24 @@ class Motion extends Emitter {
     this.setSimWalking(!this.sim.walking);
   }
 
-  /** Change detector thresholds; persist=true remembers them on this device. */
-  setThresholds({ enterSigma, exitSigma }, persist = false) {
+  /** Change detector thresholds and/or hold times (any of TUNABLE); persist=true remembers them on this device. */
+  setThresholds(values, persist = false) {
     const t = {};
-    if (Number.isFinite(enterSigma)) t.enterSigma = enterSigma;
-    if (Number.isFinite(exitSigma)) t.exitSigma = exitSigma;
+    for (const k of TUNABLE) if (Number.isFinite(values[k])) t[k] = values[k];
     this.detector.setParams(t);
     if (persist) store.set(THRESH_KEY, this.thresholds);
     this.emit('status', this.status());
   }
 
-  /** Back to this device's saved thresholds (from the monitor page), or the defaults. */
+  /** Back to this device's saved settings (from the monitor page), or the defaults. */
   restoreDeviceThresholds() {
-    const saved = store.get(THRESH_KEY, {}) || {};
-    this.detector.setParams({
-      enterSigma: saved.enterSigma ?? CONFIG.detector.enterSigma,
-      exitSigma: saved.exitSigma ?? CONFIG.detector.exitSigma,
-    });
+    this.detector.setParams(pick(store.get(THRESH_KEY, {}) || {}, CONFIG.detector));
     this.emit('status', this.status());
   }
 
   resetThresholds() {
     store.remove(THRESH_KEY);
-    this.detector.setParams({ enterSigma: CONFIG.detector.enterSigma, exitSigma: CONFIG.detector.exitSigma });
+    this.detector.setParams(pick(CONFIG.detector));
     this.emit('status', this.status());
   }
 

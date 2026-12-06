@@ -2,6 +2,7 @@
 
 import { test, expect } from '@playwright/test';
 import * as H from './helpers.mjs';
+import { CONFIG } from '../../js/config.js';
 
 const stats = (page) => page.locator('.task-footer .row > span').first();
 const counts = async (page) => {
@@ -108,12 +109,32 @@ test('Home, Demo, Sensor monitor and Sessions pages', async ({ page }, testInfo)
     await enter.locator('input').evaluate((el) => { el.value = '0.8'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await expect(enter).toContainText('0.80');
     expect(await page.evaluate(() => window.walkmode.motion.thresholds.enterSigma)).toBe(0.8);
+    // delays: change, applied to the detector live
+    const onDelay = page.locator('.slider-row', { hasText: 'Turn-on delay' });
+    const offDelay = page.locator('.slider-row', { hasText: 'Turn-off delay' });
+    await expect(onDelay).toContainText(`${CONFIG.detector.enterHoldSec.toFixed(1)} s`);
+    await onDelay.locator('input').evaluate((el) => { el.value = '1.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await offDelay.locator('input').evaluate((el) => { el.value = '3'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await expect(onDelay).toContainText('1.5 s');
+    await expect(offDelay).toContainText('3.0 s');
+    expect(await page.evaluate(() => window.walkmode.motion.detector.p)).toMatchObject({ enterHoldSec: 1.5, exitHoldSec: 3 });
     await btn('Save on this device').tap();
     await expect(page.getByText('Saved on this device.')).toBeVisible();
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('walkmode:thresholds')))).toMatchObject({ enterSigma: 0.8 });
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('walkmode:thresholds'))))
+      .toMatchObject({ enterSigma: 0.8, enterHoldSec: 1.5, exitHoldSec: 3 });
+    // saved settings survive a reload
+    await H.reloadApp(page);
+    expect(await page.evaluate(() => window.walkmode.motion.thresholds)).toMatchObject({ enterSigma: 0.8, enterHoldSec: 1.5, exitHoldSec: 3 });
+    await expect(onDelay).toContainText('1.5 s');
     await btn('Reset').tap();
     await expect(page.getByText('Reset to defaults.')).toBeVisible();
     await expect(enter).toContainText('0.60');
+    await expect(onDelay).toContainText(`${CONFIG.detector.enterHoldSec.toFixed(1)} s`);
+    await expect(offDelay).toContainText(`${CONFIG.detector.exitHoldSec.toFixed(1)} s`);
+    expect(await page.evaluate(() => window.walkmode.motion.thresholds)).toEqual({
+      enterSigma: CONFIG.detector.enterSigma, exitSigma: CONFIG.detector.exitSigma,
+      enterHoldSec: CONFIG.detector.enterHoldSec, exitHoldSec: CONFIG.detector.exitHoldSec,
+    });
     expect(await page.evaluate(() => localStorage.getItem('walkmode:thresholds'))).toBeNull();
     // stop and restart the simulation
     await btn('Stop simulation').tap();

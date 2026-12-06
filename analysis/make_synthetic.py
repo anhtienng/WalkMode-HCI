@@ -34,6 +34,8 @@ CONDITIONS = [
 ]
 SQUARE = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]]  # same Williams square as js/latin.js
 TRIALS = {"grid": 10, "list": 6, "nav": 5}
+# detector settings in effect (js/config.js defaults; tunable on the Sensor monitor)
+THRESHOLDS = {"enterSigma": 0.6, "exitSigma": 0.35, "enterHoldSec": 0.3, "exitHoldSec": 1.0}
 APPS = ["Camera", "Photos", "Mail", "Maps", "Music", "Clock", "Notes", "Wallet", "Weather", "Phone",
         "Files", "Books", "Health", "News", "Radio", "Stocks", "Timer", "Tasks", "Chat", "Video"]
 
@@ -173,7 +175,7 @@ def simulate_session(pid: str, row: int, rng: np.random.Generator, t0_ms: int) -
         blocks.append({
             "index": bi, "practice": False, "condition": cond,
             "startedAt": clock, "endedAt": clock + round(dur_s * 1000), "durationMs": round(dur_s * 1000),
-            "thresholds": {"enterSigma": 0.6, "exitSigma": 0.35}, "sensorSource": "device",
+            "thresholds": THRESHOLDS, "sensorSource": "device",
             "trials": trials, "taps": taps, "modeTimeline": timeline, "detectorTimeline": det_tl,
             "motion": motion, "tlx": tlx,
         })
@@ -204,7 +206,7 @@ def simulate_session(pid: str, row: int, rng: np.random.Generator, t0_ms: int) -
         "demographics": {"ageRange": str(rng.choice(["18-24", "25-34"])), "gender": "", "handedness": "right",
                           "phoneOS": str(rng.choice(["ios", "android"])), "phoneHours": "3-5", "walkUseFreq": "often"},
         "device": {"userAgent": "synthetic", "screenW": 390, "screenH": 844, "viewportW": 390, "viewportH": 700, "dpr": 3},
-        "sensor": {"source": "device"}, "thresholds": {"enterSigma": 0.6, "exitSigma": 0.35},
+        "sensor": {"source": "device"}, "thresholds": THRESHOLDS,
         "calibration": None, "config": {}, "practice": None, "blocks": blocks, "abortedBlocks": [],
         "currentBlock": None, "preference": pref, "notes": "SYNTHETIC — pipeline test only",
     }

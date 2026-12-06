@@ -16,7 +16,7 @@ export const pause = (page, ms) => page.waitForTimeout(ms);
 // python3 -m http.server listens with a backlog of 5, so when several browsers load the app at the
 // same moment it can reset connections and a module fails to load. That is the dev server, not the
 // app: such resets are kept apart (`infra`) and the page load is retried by openApp()/reloadApp().
-const isReset = (s) => /ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE|ERR_CONNECTION_REFUSED/.test(s);
+const isReset = (s) => /ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE|ERR_CONNECTION_REFUSED|ERR_SOCKET_NOT_CONNECTED/.test(s);
 
 /** Collect console errors, uncaught exceptions and failed requests for a page. */
 export function watchConsole(page) {

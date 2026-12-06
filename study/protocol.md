@@ -27,7 +27,7 @@ Condition orders (rows of the square). The app shows the row for each participan
 - [ ] Deploy the app to GitHub Pages (see README) and open it on the study phone.
 - [ ] Add the page to the home screen (iOS: Share → *Add to Home Screen*; Android: ⋮ → *Install app*). This hides the browser bars, so the layout is the same for everyone.
 - [ ] Pick the walking route: an indoor corridor loop of about 20–40 m, level, no stairs or doors, low traffic. Mark a start point and a standing spot.
-- [ ] Open **Sensor monitor**, walk the route, and confirm the state turns *Walking* within ~3 s and returns to *Stationary* a few seconds after stopping. If it doesn't, adjust the thresholds and tap *Save on this device*.
+- [ ] Open **Sensor monitor**, walk the route, and confirm the state turns *Walking* within ~3 s and returns to *Stationary* a few seconds after stopping. If it doesn't, adjust the *Sensitivity* settings and tap *Save on this device*. Settle the turn-on and turn-off delays before the first participant and keep them fixed for the whole study; every session records the values it ran with (`thresholds`).
 - [ ] Run 1–2 pilot participants. Export their data and run the analysis to check that the files parse. Treat pilot data as pilot data: don't include it in the results.
 
 ## 3. Before each session
